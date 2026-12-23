@@ -12,76 +12,161 @@ Version: 0.301
 */
 
 /* Cookie consent styling */
-#cc-main {
-   --cc-font-family: "Geist", -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Oxygen-Sans,Ubuntu,Cantarell,"Helvetica Neue",Helvetica,system-ui,sans-serif;
-
-   --cc-bg: var(--surface-50);
-   --cc-primary-color: var(--foreground);
-   --cc-secondary-color: var(--foreground);
-
-   --cc-btn-primary-bg: var(--primary-alt);
-   --cc-btn-primary-color: var(--white);
-   --cc-btn-primary-border-color: var(--primary-alt);
-   --cc-btn-primary-hover-bg: var(--primary);
-   --cc-btn-primary-hover-color: var(--white);
-   --cc-btn-primary-hover-border-color: var(--primary);
-
-   --cc-btn-secondary-bg: var(--black);
-   --cc-btn-secondary-color: var(--white);
-   --cc-btn-secondary-border-color: var(--black);
-   --cc-btn-secondary-hover-bg: var(--surface-400);
-   --cc-btn-secondary-hover-color: var(--white);
-   --cc-btn-secondary-hover-border-color: var(--surface-400);
-
-   --cc-separator-border-color: var(--border);
-
-   --cc-toggle-on-bg: var(--cc-btn-primary-bg);
-   --cc-toggle-off-bg: var(--surface-300);
-   --cc-toggle-on-knob-bg: var(--white);
-   --cc-toggle-off-knob-bg: var(--white);
-
-   --cc-toggle-enabled-icon-color: var(--cc-bg);
-   --cc-toggle-disabled-icon-color: var(--cc-bg);
-
-   --cc-toggle-readonly-bg: var(--surface-300);
-   --cc-toggle-readonly-knob-bg: var(--white);
-   --cc-toggle-readonly-knob-icon-color: var(--cc-toggle-readonly-bg);
-
-   --cc-section-category-border: var(--cc-cookie-category-block-bg);
-
-   --cc-cookie-category-block-bg: var(--surface-100);
-   --cc-cookie-category-block-border: var(--border);
-   --cc-cookie-category-block-hover-bg: var(--surface-200);
-   --cc-cookie-category-block-hover-border: var(--border);
-   --cc-cookie-category-expanded-block-bg: var(--surface-100);
-   --cc-cookie-category-expanded-block-hover-bg: var(--surface-100);
-
-   --cc-overlay-bg: rgba(0, 0, 0, 0.75);
-   --cc-webkit-scrollbar-bg: var(--cc-section-category-border);
-   --cc-webkit-scrollbar-hover-bg: var(--cc-btn-primary-hover-bg);
-
-   --cc-footer-bg: var(--surface-100);
-   --cc-footer-color: var(--cc-secondary-color);
-   --cc-footer-border-color: transparent;
+html #cc-main {
+	--cc-font-family: inherit;
+	--cc-bg: #fff;
+	--cc-primary-color: #151515;
+	--cc-secondary-color: #2b2b2b;
+	--cc-btn-primary-bg: #c0202c;
+	--cc-btn-primary-color: #fff;
+	--cc-btn-primary-border-color: #c0202c;
+	--cc-btn-primary-hover-bg: #9a1a23;
+	--cc-btn-primary-hover-color: #fff;
+	--cc-btn-primary-hover-border-color: #9a1a23;
+	--cc-btn-secondary-bg: #000;
+	--cc-btn-secondary-color: #d6d6d6;
+	--cc-btn-secondary-border-color: #9c9c9c;
+	--cc-btn-secondary-hover-bg: #2b2b2b;
+	--cc-btn-secondary-hover-color: #fff;
+	--cc-btn-secondary-hover-border-color: #9c9c9c;
+	--cc-separator-border-color: #dedede;
+	--cc-toggle-on-bg: #c0202c;
+	--cc-toggle-off-bg: #9c9c9c;
+	--cc-toggle-on-knob-bg: #fff;
+	--cc-toggle-off-knob-bg: #fff;
+	--cc-toggle-enabled-icon-color: #c0202c;
+	--cc-toggle-disabled-icon-color: #9c9c9c;
+	--cc-toggle-readonly-bg: #dedede;
+	--cc-toggle-readonly-knob-bg: #fff;
+	--cc-toggle-readonly-knob-icon-color: #dedede;
+	--cc-section-category-border: #dedede;
+	--cc-cookie-category-block-bg: #f5f5f5;
+	--cc-cookie-category-block-border: #dedede;
+	--cc-cookie-category-block-hover-bg: #ececec;
+	--cc-cookie-category-block-hover-border: #dedede;
+	--cc-cookie-category-expanded-block-bg: #f5f5f5;
+	--cc-cookie-category-expanded-block-hover-bg: #ececec;
+	--cc-overlay-bg: rgba(0, 0, 0, 0.65);
+	--cc-webkit-scrollbar-bg: #dedede;
+	--cc-webkit-scrollbar-hover-bg: #9c9c9c;
+	--cc-footer-bg: #f5f5f5;
+	--cc-footer-color: #2b2b2b;
+	--cc-footer-border-color: #dedede;
 }
-#cc-main .pm__service-counter {
-   background: var(--black) !important;
-   color: var(--white) !important;
+html #cc-main .cm {
+	--cc-bg: var(--color-black-t-10, rgba(0, 0, 0, 0.85));
+	--cc-primary-color: #fff;
+	--cc-secondary-color: #fff;
+	--cc-separator-border-color: transparent;
 }
-#cc-main .pm__section--toggle .pm__section-title-wrapper,
-#cc-main .pm__section--toggle .pm__section-title,
-#cc-main .pm__section--toggle .pm__section-desc-wrapper {
-   border: none !important;
+html #cc-main .cm a {
+	color: inherit;
 }
-#cc-main .pm__btn,
-#cc-main .cm__btn {
-   font-family: "Geist Mono", monospace;
-   text-transform: uppercase;
+html #cc-main .cm__btn,
+html #cc-main .pm__btn {
+	font-family: inherit;
+	text-transform: none;
 }
-#cc-main .cm--box,
-#cc-main .pm--box {
-   border: 1px solid var(--border);
+html #cc-main .pm__close-btn,
+html #cc-main .pm__btn--secondary {
+	background: var(--cc-cookie-category-block-bg);
+	border: 1px solid var(--cc-cookie-category-block-border);
+	color: var(--cc-primary-color);
 }
-#cc-main .pm__title {
-   font-size: var(--text-big);
+#cc-main .pm__close-btn svg {
+	stroke: var(--cc-primary-color) !important;
+}
+html #cc-main .pm__close-btn:hover,
+html #cc-main .pm__btn--secondary:hover {
+	background: var(--cc-cookie-category-block-hover-bg);
+	border-color: var(--cc-cookie-category-block-hover-border);
+	color: var(--cc-primary-color);
+}
+#cc-main .pm__section--expandable .pm__section-arrow svg {
+	stroke: var(--cc-toggle-off-bg) !important;
+}
+html #cc-main .pm__body {
+	scrollbar-color: inherit var(--cc-webkit-scrollbar-bg) !important;
+}
+html #cc-main #cm__title {
+	color: var(--cc-secondary-color);
+}
+
+/* GDPR Cookie Compliance (Moove): in uso in produzione finche' non si passa al banner del tema */
+#moove_gdpr_cookie_info_bar {
+	margin: calc(var(--layout-margin-inline) / 2);
+	width: calc(100% - var(--layout-margin-inline)) !important;
+	border-radius: var(--space-2xs);
+	border: none !important;
+	background: var(--color-black-t-10) !important;
+	backdrop-filter: blur(1rem);
+	box-shadow:
+		0 4px 16px -4px rgba(0, 0, 0, 0.33),
+		0 3px 90px -20px rgba(0, 0, 0, 0.33);
+}
+#moove_gdpr_cookie_info_bar .moove-gdpr-info-bar-content {
+	padding: 0 !important;
+}
+#moove_gdpr_cookie_modal .tab-title {
+	font-weight: 700 !important;
+}
+@media (max-width: 767px) {
+	#moove_gdpr_cookie_modal .gdpr-cc-form-wrap,
+	#moove_gdpr_cookie_modal .moove-gdpr-status-bar {
+		margin-bottom: 0 !important;
+	}
+}
+#moove_gdpr_cookie_modal .moove-gdpr-branding-cnt {
+	display: none;
+	visibility: hidden;
+	pointer-events: none;
+	user-select: none;
+}
+
+#moove_gdpr_cookie_modal table,
+.cookie-table {
+	display: flex;
+	flex-flow: column;
+	font-size: 0.8em !important;
+	margin-bottom: 2em;
+	line-height: 1.5 !important;
+}
+#moove_gdpr_cookie_modal table tr,
+.cookie-table__row {
+	display: grid;
+	grid-template-columns:
+		minmax(0, 1fr)
+		minmax(0, 1fr)
+		minmax(0, 1fr)
+		minmax(0, 4fr);
+}
+#moove_gdpr_cookie_modal thead,
+#moove_gdpr_cookie_modal table tr:nth-child(even),
+.cookie-table__row--header,
+.cookie-table__row:nth-child(even) {
+	background-color: var(--color-platinum-t-8, #f9f9f9);
+}
+#moove_gdpr_cookie_modal table th,
+#moove_gdpr_cookie_modal table td,
+.cookie-table__row td,
+.cookie-table__row th {
+	display: block;
+	padding: 0.5em !important;
+	text-align: left;
+	border-width: 0 0 1px 1px;
+	border-style: solid;
+	border-color: var(--color-battleship-gray-t-6, #ddd);
+	white-space: normal;
+	word-wrap: break-word;
+	text-wrap: balance;
+}
+#moove_gdpr_cookie_modal table th,
+.cookie-table__row th {
+	border-top-width: 1px;
+}
+#moove_gdpr_cookie_modal table td:last-child,
+#moove_gdpr_cookie_modal table th:last-child,
+.cookie-table__row td:last-child,
+.cookie-table__row th:last-child {
+	border-right-width: 1px;
 }
