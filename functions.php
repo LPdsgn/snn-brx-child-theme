@@ -246,6 +246,19 @@ if (!empty($options['enqueue_gsap'])) {
 // ------------------------------------------------------------------------------
 require_once SNN_PATH . 'includes/cookie-consent.php';
 
+// This fork is updated by merging upstream, never from the author's update server:
+// an update from there would overwrite the Pompeii customizations.
+remove_filter( 'pre_set_site_transient_update_themes', 'snn_brx_check_theme_update_proxy' );
+remove_filter( 'themes_api', 'snn_brx_theme_info_from_proxy', 10 );
+remove_action( 'admin_footer', 'snn_brx_github_redirect_version_link' );
+add_filter( 'site_transient_update_themes', function ( $updates ) {
+	// Drops an update offer cached before the updater was switched off.
+	if ( is_object( $updates ) && isset( $updates->response[ get_stylesheet() ] ) ) {
+		unset( $updates->response[ get_stylesheet() ] );
+	}
+	return $updates;
+} );
+
 add_action( 'init', function () {
 	\Bricks\Elements::register_element( SNN_PATH . 'includes/elements/marquee.php' );
 
