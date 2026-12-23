@@ -10,13 +10,13 @@ function snn_register_update_post_ability() {
     wp_register_ability(
         'snn/update-post',
         array(
-            'label'       => __( 'Update Post', 'wp-abilities' ),
+            'label'       => __( 'Update Post', 'snn' ),
             'description' => __( 'Updates an existing post by ID with new title, content (HTML supported), status (draft/publish/pending/private), or excerpt. All fields are optional - only provided fields will be updated. Automatically sanitizes input and preserves unchanged fields. Returns post ID, success status, updated permalink, and last modified timestamp. Use this to edit existing content, change post status, update excerpts, revise posts, or programmatically modify content. Requires post ID - use get-posts or search-content to find posts first if ID unknown.
 
 CRITICAL: When updating content, use valid HTML with ALL tags properly closed to prevent broken blocks:
 - Good: <h2>Updated Section</h2><p>New content here.</p><ul><li>Item 1</li><li>Item 2</li></ul>
 - Bad: <p>Unclosed tag <h2>Title (will cause block recovery errors)
-See includes/ai/docs/block-generation-rules.md for guidelines.', 'wp-abilities' ),
+See includes/ai/docs/block-generation-rules.md for guidelines.', 'snn' ),
             'category'    => 'content',
             'input_schema' => array(
                 'type'       => 'object',
@@ -57,12 +57,22 @@ See includes/ai/docs/block-generation-rules.md for guidelines.', 'wp-abilities' 
             'execute_callback' => function( $input ) {
                 $post_id = absint( $input['post_id'] );
 
-                // Check if post exists
-                if ( ! get_post( $post_id ) ) {
+                // Same response for missing, internal and not-editable posts, so IDs cannot be probed.
+                $post          = get_post( $post_id );
+                $post_type_obj = $post ? snn_ability_post_type( $post->post_type ) : null;
+                if ( ! $post_type_obj || ! current_user_can( 'edit_post', $post_id ) ) {
                     return new WP_Error(
                         'post_not_found',
                         sprintf( 'Post with ID %d not found.', $post_id ),
                         array( 'status' => 404 )
+                    );
+                }
+
+                if ( isset( $input['status'] ) && ! snn_ability_can_use_status( $post_type_obj, $input['status'] ) ) {
+                    return new WP_Error(
+                        'permission_denied',
+                        sprintf( 'You are not allowed to set this post to "%s".', sanitize_key( $input['status'] ) ),
+                        array( 'status' => 403 )
                     );
                 }
 

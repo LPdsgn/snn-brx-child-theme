@@ -1,6 +1,6 @@
 <?php
 if ( ! defined( 'ABSPATH' ) ) {
-	exit; // Exit if accessed directly
+	exit; // Exit if accessed directly 
 }
 
 use Bricks\Element;
@@ -39,6 +39,32 @@ class SNN_Custom_Cursor_Element extends Element {
 			],
 		];
 
+		$this->controls['default_cursor_border'] = [
+			'tab'     => 'content',
+			'label'   => esc_html__( 'Default Cursor Border', 'snn' ),
+			'type'    => 'border',
+			'inline'  => true,
+			'small'   => true,
+			'default' => [
+				'width'  => [
+					'top'    => 0,
+					'right'  => 0,
+					'bottom' => 0,
+					'left'   => 0,
+				],
+				'style'  => 'solid',
+				'color'  => [
+					'hex' => '#000000',
+				],
+				'radius' => [
+					'top'    => '50%',
+					'right'  => '50%',
+					'bottom' => '50%',
+					'left'   => '50%',
+				],
+			],
+		];
+
 		$this->controls['cursor_speed'] = [
 			'tab'     => 'content',
 			'label'   => esc_html__( 'Cursor Speed', 'snn' ),
@@ -69,6 +95,39 @@ class SNN_Custom_Cursor_Element extends Element {
 			'step'    => 0.1,
 		];
 
+		$this->controls['hide_default_cursor_globally'] = [
+			'tab'         => 'content',
+			'label'       => esc_html__( 'Hide Native Browser Cursor', 'snn' ),
+			'type'        => 'checkbox',
+			'default'     => false,
+			'description' => esc_html__( 'When enabled, the native browser cursor is hidden everywhere, per-element hover cursors will still show', 'snn' ),
+		];
+
+		// Responsive: disable custom cursor at given breakpoints
+		$this->controls['disable_cursor_below_991'] = [
+			'tab'         => 'content',
+			'label'       => esc_html__( 'Disable Cursor Below 991px', 'snn' ),
+			'type'        => 'checkbox',
+			'default'     => false,
+			'description' => esc_html__( 'Disables the custom cursor on tablet and mobile (≤ 991px).', 'snn' ),
+		];
+
+		$this->controls['disable_cursor_below_767'] = [
+			'tab'         => 'content',
+			'label'       => esc_html__( 'Disable Cursor Below 767px', 'snn' ),
+			'type'        => 'checkbox',
+			'default'     => false,
+			'description' => esc_html__( 'Disables the custom cursor on small tablet and mobile (≤ 767px).', 'snn' ),
+		];
+
+		$this->controls['disable_cursor_below_478'] = [
+			'tab'         => 'content',
+			'label'       => esc_html__( 'Disable Cursor Below 478px', 'snn' ),
+			'type'        => 'checkbox',
+			'default'     => false,
+			'description' => esc_html__( 'Disables the custom cursor on mobile (≤ 478px).', 'snn' ),
+		];
+
 		// Repeater for Hover States
 		$this->controls['hover_cursors'] = [
 			'tab'           => 'content',
@@ -89,15 +148,6 @@ class SNN_Custom_Cursor_Element extends Element {
 					'default'     => '.my-target',
 					'description' => esc_html__( 'CSS selector for elements that when hovered will show this cursor (e.g., .project, #brxe-vzibxz)', 'snn' ),
 				],
-				'cursor_speed' => [
-					'label'   => esc_html__( 'Cursor Speed', 'snn' ),
-					'type'    => 'number',
-					'default' => 0,
-					'min'     => 0.01,
-					'max'     => 1,
-					'step'    => 0.01,
-					'placeholder' => 3,
-				],
 				'cursor_x_position' => [
 					'label'       => esc_html__( 'Cursor X Position', 'snn' ),
 					'type'        => 'number',
@@ -114,6 +164,12 @@ class SNN_Custom_Cursor_Element extends Element {
 					'description' => esc_html__( 'Vertical offset from center in pixels', 'snn' ),
 					'placeholder' => 0,
 				],
+				'hide_default_cursor' => [
+					'label'       => esc_html__( 'Hide Default Cursor', 'snn' ),
+					'type'        => 'checkbox',
+					'default'     => false,
+					'description' => esc_html__( 'When enabled, the default cursor will be hidden and only this custom cursor will be shown on hover.', 'snn' ),
+				],
 			],
 		];
 	}
@@ -124,9 +180,49 @@ class SNN_Custom_Cursor_Element extends Element {
 		$cursor_color     = $this->ensure_string( $this->settings['default_cursor_color'] ?? '#000000' );
 		$default_speed    = floatval( $this->settings['cursor_speed'] ?? 0.125 );
 		$z_index          = intval( $this->settings['cursor_z_index'] ?? 9999 );
+		$hide_globally    = ! empty( $this->settings['hide_default_cursor_globally'] );
+		$disable_below_991 = ! empty( $this->settings['disable_cursor_below_991'] );
+		$disable_below_767 = ! empty( $this->settings['disable_cursor_below_767'] );
+		$disable_below_478 = ! empty( $this->settings['disable_cursor_below_478'] );
 		$hover_cursors    = isset( $this->settings['hover_cursors'] ) && is_array( $this->settings['hover_cursors'] )
 			? $this->settings['hover_cursors']
 			: [];
+
+		// Build border CSS from control (empty by default)
+		$border_width  = $this->settings['default_cursor_border']['width'] ?? [];
+		$border_style  = $this->settings['default_cursor_border']['style'] ?? 'solid';
+		$border_color  = $this->ensure_string( $this->settings['default_cursor_border']['color'] ?? '#000000' );
+		$border_radius = $this->settings['default_cursor_border']['radius'] ?? [];
+
+		$border_top    = isset( $border_width['top'] ) ? intval( $border_width['top'] ) : 0;
+		$border_right  = isset( $border_width['right'] ) ? intval( $border_width['right'] ) : 0;
+		$border_bottom = isset( $border_width['bottom'] ) ? intval( $border_width['bottom'] ) : 0;
+		$border_left   = isset( $border_width['left'] ) ? intval( $border_width['left'] ) : 0;
+		$border_width_css = trim( $border_top . 'px ' . $border_right . 'px ' . $border_bottom . 'px ' . $border_left . 'px' );
+
+		$radius_top    = $this->ensure_string( $border_radius['top'] ?? '50%' );
+		$radius_right  = $this->ensure_string( $border_radius['right'] ?? '50%' );
+		$radius_bottom = $this->ensure_string( $border_radius['bottom'] ?? '50%' );
+		$radius_left   = $this->ensure_string( $border_radius['left'] ?? '50%' );
+
+		// Append % only if the value is a bare number (back-compat with int defaults)
+		$normalize_radius = function( $val ) {
+			$val = trim( (string) $val );
+			if ( $val === '' ) {
+				return '50%';
+			}
+			if ( is_numeric( $val ) ) {
+				return $val . '%';
+			}
+			return $val;
+		};
+
+		$border_radius_css = trim(
+			$normalize_radius( $radius_top ) . ' ' .
+			$normalize_radius( $radius_right ) . ' ' .
+			$normalize_radius( $radius_bottom ) . ' ' .
+			$normalize_radius( $radius_left )
+		);
 
 		// Generate unique ID
 		$unique_id = 'snn-cursor-' . uniqid();
@@ -155,12 +251,36 @@ class SNN_Custom_Cursor_Element extends Element {
 			width: ' . esc_attr( $default_size ) . 'px;
 			height: ' . esc_attr( $default_size ) . 'px;
 			aspect-ratio: ' . esc_attr( $aspect_ratio ) . ';
-			border-radius: 50%;
+			border-radius: ' . esc_attr( $border_radius_css ) . ';
 			pointer-events: none;
 			background-color: ' . esc_attr( $cursor_color ) . ';
+			border-width: ' . esc_attr( $border_width_css ) . ';
+			border-style: ' . esc_attr( $border_style ) . ';
+			border-color: ' . esc_attr( $border_color ) . ';
+			box-sizing: border-box;
 			transform: translate(-200px, -200px);
 			transition: opacity 0.3s ease;
 		}';
+
+		// Hide cursor at the user-disabled breakpoints + restore native cursor globally on those widths
+		if ( $disable_below_991 || $disable_below_767 || $disable_below_478 ) {
+			$breakpoints = [];
+			if ( $disable_below_991 ) {
+				$breakpoints[] = 991;
+			}
+			if ( $disable_below_767 ) {
+				$breakpoints[] = 767;
+			}
+			if ( $disable_below_478 ) {
+				$breakpoints[] = 478;
+			}
+			foreach ( $breakpoints as $bp ) {
+				echo '@media (max-width: ' . intval( $bp ) . 'px) {';
+				echo '#' . esc_attr( $unique_id ) . '-default { display: none !important; }';
+				echo 'html, body, * { cursor: auto !important; }';
+				echo '}';
+			}
+		}
 
 		echo '</style>';
 
@@ -176,9 +296,40 @@ class SNN_Custom_Cursor_Element extends Element {
 
 			if (!defaultCursor) return;
 
-			// Initialize default cursor
-			new Cotton(defaultCursor, {
-				speed: ' . esc_js( $default_speed ) . '
+			// Breakpoint guards — exit early if the current viewport is below
+			// any user-disabled breakpoint, and re-arm on resize when going back up.
+			const disable991 = ' . ( $disable_below_991 ? 'true' : 'false' ) . ';
+			const disable767 = ' . ( $disable_below_767 ? 'true' : 'false' ) . ';
+			const disable478 = ' . ( $disable_below_478 ? 'true' : 'false' ) . ';
+
+			function cursorDisabled() {
+				const w = window.innerWidth;
+				if (disable991 && w <= 991) return true;
+				if (disable767 && w <= 767) return true;
+				if (disable478 && w <= 478) return true;
+				return false;
+			}
+
+			if (cursorDisabled()) {
+				// Hide the cursor and restore the native cursor on body for this width.
+				defaultCursor.style.display = "none";
+				document.body.style.cursor = "auto";
+				return;
+			}
+			';
+
+		// Global hide: suppress native browser cursor body-wide
+		if ( $hide_globally ) {
+			echo '
+			document.body.style.cursor = "none";
+			';
+		}
+
+		// Single Cotton instance for default cursor movement
+		echo '
+			const defaultCotton = new Cotton(defaultCursor, {
+				speed: ' . esc_js( $default_speed ) . ',
+				centerMouse: true
 			});
 			';
 
@@ -189,86 +340,97 @@ class SNN_Custom_Cursor_Element extends Element {
 			foreach ( $hover_cursors as $index => $cursor ) {
 				$cursor_selector       = $cursor['cursor_selector'] ?? '';
 				$target_hover_selector = $cursor['target_hover_selector'] ?? '';
-				$cursor_speed          = floatval( $cursor['cursor_speed'] ?? 0.125 );
 				$cursor_x_position     = floatval( $cursor['cursor_x_position'] ?? 0 );
 				$cursor_y_position     = floatval( $cursor['cursor_y_position'] ?? 0 );
+				$hide_default_cursor   = ! empty( $cursor['hide_default_cursor'] ) ? 'true' : 'false';
 
 				if ( empty( $cursor_selector ) || empty( $target_hover_selector ) ) {
 					continue;
 				}
 
-				echo '{
-					cursorSelector: "' . esc_js( $cursor_selector ) . '",
-					targetSelector: "' . esc_js( $target_hover_selector ) . '",
-					speed: ' . esc_js( $cursor_speed ) . ',
-					offsetX: ' . esc_js( $cursor_x_position ) . ',
-					offsetY: ' . esc_js( $cursor_y_position ) . '
-				},';
+				echo '{ cursorSelector: "' . esc_js( $cursor_selector ) . '", targetSelector: "' . esc_js( $target_hover_selector ) . '", offsetX: ' . esc_js( $cursor_x_position ) . ', offsetY: ' . esc_js( $cursor_y_position ) . ', hideDefaultCursor: ' . $hide_default_cursor . ' },';
 			}
 
 			echo '];';
 
-			echo 'cursorConfig.forEach(function(config) {
-				const cursorElement = document.querySelector(config.cursorSelector);
+			echo '
+			// Resolve all cursor elements upfront so we can hide all others when one activates.
+			const allCursorElements = cursorConfig.map(function(config) {
+				return document.querySelector(config.cursorSelector);
+			});
 
+			function hideAllCustomCursors() {
+				allCursorElements.forEach(function(el) {
+					if (el) {
+						el.style.opacity = "0";
+						el.style.visibility = "hidden";
+					}
+				});
+			}
+
+			// Track which target elements have already been claimed by an earlier
+			// (higher-priority) cursor config, so only the first matching cursor shows.
+			const claimedTargets = new WeakSet();
+
+			// Prepare each hover cursor element and attach hover listeners
+			cursorConfig.forEach(function(config, idx) {
+				const cursorElement = allCursorElements[idx];
 				if (!cursorElement) {
-					console.warn("Cursor element not found or could not be selected. Move Cursor Element as latest on the Structure !: " + config.cursorSelector);
+					console.warn("Cursor element not found: " + config.cursorSelector);
 					return;
 				}
 
-				// Fix positioning for Cotton.js - must match default cursor positioning
+				// Set up positioning
 				cursorElement.style.position = "fixed";
 				cursorElement.style.top = "0";
 				cursorElement.style.left = "0";
 				cursorElement.style.pointerEvents = "none";
 				cursorElement.style.zIndex = "' . esc_js( $z_index ) . '";
-
-				// Set initial hidden state for hover cursors
+				cursorElement.style.marginLeft = config.offsetX + "px";
+				cursorElement.style.marginTop = config.offsetY + "px";
 				cursorElement.style.opacity = "0";
 				cursorElement.style.visibility = "hidden";
 
-				// Store original transform for offset calculation
-				const originalTransform = window.getComputedStyle(cursorElement).transform;
-
-				// Initialize Cotton for the cursor element with centerMouse enabled
+				// Initialize Cotton for this cursor element (follows mouse independently)
 				new Cotton(cursorElement, {
-					speed: config.speed,
-					centerMouse: true,
-					on: {
-						cottonMove: function(element) {
-							// Apply offset if specified
-							if (config.offsetX !== 0 || config.offsetY !== 0) {
-								const currentTransform = element.style.transform;
-								// Extract the translate values and add offset
-								const match = currentTransform.match(/translate\(calc\(-50% \+ (.+?)px\), calc\(-50% \+ (.+?)px\)\)/);
-								if (match) {
-									const x = parseFloat(match[1]) + config.offsetX;
-									const y = parseFloat(match[2]) + config.offsetY;
-									element.style.transform = "translate(calc(-50% + " + x + "px), calc(-50% + " + y + "px))";
-								}
-							}
-						}
-					}
+					speed: ' . esc_js( $default_speed ) . ',
+					centerMouse: true
 				});
 
-				// Setup hover interactions
-				new Cotton(defaultCursor, {
-					models: config.targetSelector,
-					speed: config.speed,
-					on: {
-						enterModel: function(cursorEl) {
-							cursorElement.style.opacity = "1";
-							cursorElement.style.visibility = "visible";
-							cursorEl.style.opacity = "0";
-						},
-						leaveModel: function(cursorEl) {
-							cursorElement.style.opacity = "0";
-							cursorElement.style.visibility = "hidden";
-							cursorEl.style.opacity = "1";
-						}
-					}
+				// Collect target elements, skipping any already claimed by a prior config
+				const allTargets = document.querySelectorAll(config.targetSelector);
+				const targets = [];
+				allTargets.forEach(function(el) {
+					if (claimedTargets.has(el)) return;
+					claimedTargets.add(el);
+					targets.push(el);
 				});
-			});';
+
+				// Hide native cursor on target elements if configured
+				if (config.hideDefaultCursor) {
+					targets.forEach(function(el) {
+						el.style.cursor = "none";
+					});
+				}
+
+				// Attach plain DOM hover listeners to target elements
+				targets.forEach(function(target) {
+					target.addEventListener("mouseenter", function() {
+						// Hide every other custom cursor before showing this one,
+						// preventing double-cursor when targets are nested in the DOM.
+						hideAllCustomCursors();
+						cursorElement.style.opacity = "1";
+						cursorElement.style.visibility = "visible";
+						defaultCursor.style.opacity = "0";
+					});
+					target.addEventListener("mouseleave", function() {
+						cursorElement.style.opacity = "0";
+						cursorElement.style.visibility = "hidden";
+						defaultCursor.style.opacity = "1";
+					});
+				});
+			});
+			';
 		}
 
 		echo '})();';

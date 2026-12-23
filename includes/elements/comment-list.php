@@ -7,7 +7,7 @@ use Bricks\Element;
 
 /**
  * Comment List element (inline edit / delete ready, with delete button for admins/editors only)
- */
+ */ 
 class SNN_Element_Comment_List extends Element {
     public $category     = 'snn';
     public $name         = 'comment-list';
@@ -134,10 +134,15 @@ img.snn-selected-image{outline:2px solid #0073aa;outline-offset:2px}
         // Show moderation notice and unapproved comment if present
         if ($unapproved_id && $moderation_hash) {
             $unapproved_comment = get_comment($unapproved_id);
+            // Same proof core requires (wp_get_unapproved_comment_author_email): the hash must
+            // match this comment and the preview link is only valid for 10 minutes. Without it,
+            // ?unapproved=ID&moderation-hash=x exposed every pending comment to anyone.
             if (
                 $unapproved_comment &&
                 $unapproved_comment->comment_approved == '0' &&
-                $unapproved_comment->comment_post_ID == get_the_ID()
+                $unapproved_comment->comment_post_ID == get_the_ID() &&
+                hash_equals( wp_hash( $unapproved_comment->comment_date_gmt ), $moderation_hash ) &&
+                time() < strtotime( $unapproved_comment->comment_date_gmt . ' +10 minutes' )
             ) {
                 // Show notification
                 echo '<div class="snn-comment-moderation-notice">' . esc_html($moderation_notice) . '</div>';
@@ -172,11 +177,13 @@ img.snn-selected-image{outline:2px solid #0073aa;outline-offset:2px}
         $comments = get_comments( $comment_args );
 
         // Add user role check (for admin/editor)
-        function snn_user_can_delete_comment() {
-            if ( ! is_user_logged_in() ) return false;
-            $user = wp_get_current_user();
-            if ( empty( $user->roles ) ) return false;
-            return in_array( 'administrator', $user->roles ) || in_array( 'editor', $user->roles );
+        if ( ! function_exists( 'snn_user_can_delete_comment' ) ) {
+            function snn_user_can_delete_comment() {
+                if ( ! is_user_logged_in() ) return false;
+                $user = wp_get_current_user();
+                if ( empty( $user->roles ) ) return false;
+                return in_array( 'administrator', $user->roles ) || in_array( 'editor', $user->roles );
+            }
         }
 
         if ( ! function_exists( 'snn_comment_callback' ) ) {

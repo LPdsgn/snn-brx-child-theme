@@ -58,8 +58,8 @@ function snn_add_ai_script_to_footer() {
     }
     $config = snn_get_ai_api_config();
 
-    // Final check to ensure we have a valid key and endpoint before proceeding.
-    if (empty($config['apiKey']) || empty($config['apiEndpoint'])) {
+    // Require at minimum a configured endpoint (API key is optional for local models).
+    if (empty($config['apiEndpoint'])) {
         return;
     }
     ?>
@@ -341,56 +341,25 @@ function snn_add_ai_script_to_footer() {
 
 
     <script>
+    if (!window.snnAiProxy) {
+        window.snnAiProxy = {
+            url: '<?php echo esc_js(admin_url('admin-ajax.php')); ?>',
+            nonce: '<?php echo esc_js(wp_create_nonce('snn_ai_proxy_nonce')); ?>'
+        };
+    }
     document.addEventListener('DOMContentLoaded', function() {
         const config = {
-            provider: <?php echo json_encode($config['provider']); ?>,
             apiKey: <?php echo json_encode($config['apiKey']); ?>,
+            apiEndpoint: <?php echo json_encode($config['apiEndpoint']); ?>,
             model: <?php echo json_encode($config['model']); ?>,
+            modelProvider: <?php echo json_encode($config['modelProvider']); ?>,
             systemPrompt: <?php echo json_encode($config['systemPrompt']); ?>,
-            apiEndpoint: <?php echo json_encode($config['apiEndpoint']); ?>
+            temperature: <?php echo json_encode($config['temperature']); ?>,
+            maxTokens: <?php echo json_encode($config['maxTokens']); ?>,
+            topP: <?php echo json_encode($config['topP']); ?>,
+            frequencyPenalty: <?php echo json_encode($config['frequencyPenalty']); ?>,
+            presencePenalty: <?php echo json_encode($config['presencePenalty']); ?>
         };
-
-        function snnBuildAIRequest(config, messages, extraBody = {}) {
-            if (config.provider === 'anthropic') {
-                const systemMsgs = messages.filter(m => m.role === 'system');
-                const nonSystemMsgs = messages.filter(m => m.role !== 'system');
-                const systemText = systemMsgs.map(m => m.content).join('\n\n');
-                return {
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'x-api-key': config.apiKey,
-                        'anthropic-version': '2023-06-01',
-                        'anthropic-dangerous-direct-browser-access': 'true'
-                    },
-                    body: JSON.stringify(Object.assign({
-                        model: config.model,
-                        max_tokens: extraBody.max_tokens || 4096,
-                        system: systemText || undefined,
-                        messages: nonSystemMsgs
-                    }, extraBody, { max_tokens: extraBody.max_tokens || 4096 }))
-                };
-            }
-            return {
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${config.apiKey}`
-                },
-                body: JSON.stringify(Object.assign({ model: config.model, messages }, extraBody))
-            };
-        }
-
-        function snnParseAIResponse(config, data) {
-            if (config.provider === 'anthropic') {
-                if (data.content && data.content.length && data.content[0].text) {
-                    return data.content[0].text.trim();
-                }
-                return null;
-            }
-            if (data.choices && data.choices.length && data.choices[0].message && data.choices[0].message.content) {
-                return data.choices[0].message.content.trim();
-            }
-            return null;
-        }
 
         let actionPresets = <?php echo json_encode($config['actionPresets']); ?>;
         if (!Array.isArray(actionPresets)) {
@@ -618,14 +587,6 @@ function snn_add_ai_script_to_footer() {
             if (isRequestPending) {
                 console.warn("SNN AI: Request already pending."); return;
             }
-            if (!config.apiKey) {
-                console.error("SNN AI: API Key missing.");
-                if(responseDiv) {
-                    responseDiv.textContent = "Error: API Key missing in settings.";
-                    responseDiv.style.display = 'block';
-                }
-                return;
-            }
             if (!targetElement || !targetType) {
                 console.error("SNN AI: Target element error.");
                 if(responseDiv) {
@@ -696,28 +657,22 @@ function snn_add_ai_script_to_footer() {
             }
 
             try {
-                const reqOpts = snnBuildAIRequest(config, messages);
-                const fetchResponse = await fetch(config.apiEndpoint, {
-                    method: 'POST',
-                    headers: reqOpts.headers,
-                    body: reqOpts.body
-                });
-
-                if (!fetchResponse.ok) {
-                    const errorData = await fetchResponse.json().catch(() => ({}));
-                    let errorMsg = `API Error: ${fetchResponse.status} ${fetchResponse.statusText}`;
-                    if (errorData.error && errorData.error.message) {
-                        errorMsg += ` - ${errorData.error.message}`;
-                    } else if (fetchResponse.status === 401) {
-                        errorMsg += ' - Check API key.';
-                    } else if (fetchResponse.status === 429) {
-                        errorMsg += ' - Quota exceeded.';
+                const data = await SNN_AI_Helpers.makeTextCompletion({
+                    apiEndpoint: config.apiEndpoint,
+                    apiKey: config.apiKey,
+                    model: config.model,
+                    messages: messages,
+                    provider: config.modelProvider,
+                    temperature: parseFloat(config.temperature) || 0.7,
+                    maxTokens: parseInt(config.maxTokens) || 16000,
+                    additionalParams: {
+                        top_p: parseFloat(config.topP) ?? 1,
+                        frequency_penalty: parseFloat(config.frequencyPenalty) ?? 0,
+                        presence_penalty: parseFloat(config.presencePenalty) ?? 0
                     }
-                    throw new Error(errorMsg);
-                }
-
-                const data = await fetchResponse.json();
-                aiResponse = snnParseAIResponse(config, data);
+                });
+                
+                aiResponse = SNN_AI_Helpers.extractContent(data);
                 if (aiResponse) {
                     if(responseDiv) {
                         responseDiv.textContent = aiResponse;
@@ -1040,14 +995,6 @@ function snn_add_ai_script_to_footer() {
 
         if(bulkAiSubmitButton) bulkAiSubmitButton.addEventListener('click', async () => {
             if (isBulkRequestPending) { console.warn("SNN Bulk AI: Request already pending."); return; }
-            if (!config.apiKey) {
-                console.error("SNN Bulk AI: API Key missing.");
-                if(bulkAiResponseDisplay) {
-                    bulkAiResponseDisplay.textContent = "Error: API Key missing in settings.";
-                    bulkAiResponseDisplay.style.display = 'block';
-                }
-                return;
-            }
 
             lastProcessedBulkElements = currentBulkElements.filter(el => el.checkboxElement && el.checkboxElement.checked); // Ensured el.checkboxElement exists
 
@@ -1093,24 +1040,22 @@ function snn_add_ai_script_to_footer() {
             messages.push({ role: 'user', content: userInstruction });
 
             try {
-                const bulkReqOpts = snnBuildAIRequest(config, messages);
-                const fetchResponse = await fetch(config.apiEndpoint, {
-                    method: 'POST',
-                    headers: bulkReqOpts.headers,
-                    body: bulkReqOpts.body
-                });
-
-                if (!fetchResponse.ok) {
-                    const errorData = await fetchResponse.json().catch(() => ({}));
-                    let errorMsg = `API Error: ${fetchResponse.status} ${fetchResponse.statusText}`;
-                     if (errorData.error && errorData.error.message) {
-                        errorMsg += ` - ${errorData.error.message}`;
+                const data = await SNN_AI_Helpers.makeTextCompletion({
+                    apiEndpoint: config.apiEndpoint,
+                    apiKey: config.apiKey,
+                    model: config.model,
+                    messages: messages,
+                    provider: config.modelProvider,
+                    temperature: parseFloat(config.temperature) || 0.7,
+                    maxTokens: parseInt(config.maxTokens) || 16000,
+                    additionalParams: {
+                        top_p: parseFloat(config.topP) ?? 1,
+                        frequency_penalty: parseFloat(config.frequencyPenalty) ?? 0,
+                        presence_penalty: parseFloat(config.presencePenalty) ?? 0
                     }
-                    throw new Error(errorMsg);
-                }
-
-                const data = await fetchResponse.json();
-                bulkAiRawResponse = snnParseAIResponse(config, data);
+                });
+                
+                bulkAiRawResponse = SNN_AI_Helpers.extractContent(data);
                 if (bulkAiRawResponse) {
                     if(bulkAiResponseDisplay) {
                         bulkAiResponseDisplay.textContent = "AI Response (Preview - texts separated by ||):\n\n" + bulkAiRawResponse;

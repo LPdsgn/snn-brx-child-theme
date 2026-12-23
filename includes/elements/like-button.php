@@ -5,6 +5,83 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 use Bricks\Element;
 
+/**
+ * LIKE BUTTON ELEMENT - USAGE NOTES
+ *
+ * HOW IT WORKS
+ * - Rendered for logged-in users only (nothing is output for visitors).
+ * - Target post = "Custom Identifier" control, or the current loop/page post ID when blank.
+ *   The identifier is cast with absint(), so it must be a numeric post ID.
+ * - Click toggles the like via REST: POST /wp-json/snn/v1/{token}/like -> { count, liked }.
+ * - Storage:
+ *     post meta  _snn_liked_by     = array of user IDs   (used for the like count)
+ *     user meta  _snn_liked_posts  = array of post IDs   (the user's favorites list)
+ * - Helper: snn_get_user_likes_user_based( $user_id ) returns the user's liked post IDs (int[]).
+ *
+ * USE AS A FAVORITE BUTTON
+ * - Place the element inside a Bricks query loop (posts, products, any post type).
+ *   It reads the loop item ID automatically. Disable "Show Like Count" for a plain toggle.
+ *
+ * LIST A USER'S FAVORITES (Bricks query loop > enable "Use query editor (PHP)")
+ * - post__in is an intersection filter: results must be in the liked list AND match every other arg.
+ * - Keep `?: [ 0 ]`. An empty post__in is ignored by WP_Query and would return ALL posts.
+ *
+ * 1) All favorites, any post type:
+ *    return [
+ *        'post_type'      => 'any',
+ *        'post__in'       => snn_get_user_likes_user_based( get_current_user_id() ) ?: [ 0 ],
+ *        'orderby'        => 'post__in',
+ *        'posts_per_page' => -1,
+ *    ];
+ *
+ * 2) Favorites inside one taxonomy term (e.g. WooCommerce product category):
+ *    return [
+ *        'post_type' => 'product',
+ *        'post__in'  => snn_get_user_likes_user_based( get_current_user_id() ) ?: [ 0 ],
+ *        'tax_query' => [
+ *            [ 'taxonomy' => 'product_cat', 'field' => 'slug', 'terms' => 'shoes' ],
+ *        ],
+ *    ];
+ *
+ * 3) Favorites that belong to the term of the archive being viewed:
+ *    return [
+ *        'post_type' => 'post',
+ *        'post__in'  => snn_get_user_likes_user_based( get_current_user_id() ) ?: [ 0 ],
+ *        'tax_query' => [
+ *            [ 'taxonomy' => 'category', 'field' => 'term_id', 'terms' => get_queried_object_id() ],
+ *        ],
+ *    ];
+ *
+ * 4) Favorites filtered by a custom field and sorted by date:
+ *    return [
+ *        'post_type'      => 'any',
+ *        'post__in'       => snn_get_user_likes_user_based( get_current_user_id() ) ?: [ 0 ],
+ *        'meta_query'     => [ [ 'key' => 'in_stock', 'value' => '1' ] ],
+ *        'orderby'        => 'date',
+ *        'order'          => 'DESC',
+ *        'posts_per_page' => 12,
+ *    ];
+ *
+ * 5) Favorites of another user (e.g. on an author archive / public profile):
+ *    return [
+ *        'post_type' => 'any',
+ *        'post__in'  => snn_get_user_likes_user_based( get_queried_object_id() ) ?: [ 0 ],
+ *    ];
+ *
+ * 6) Newest-liked first (likes are appended, so reverse the array and keep its order):
+ *    $ids = array_reverse( snn_get_user_likes_user_based( get_current_user_id() ) );
+ *    return [
+ *        'post_type' => 'any',
+ *        'post__in'  => $ids ?: [ 0 ],
+ *        'orderby'   => 'post__in',
+ *    ];
+ *
+ * NOTES
+ * - Pagination works normally with posts_per_page and the Bricks pagination element.
+ * - Bricks Filter elements can narrow a favorites loop at runtime on top of the post__in base query.
+ * - Place the Like button inside the favorites loop too, so users can un-favorite from the list.
+ */
+
 if ( ! function_exists( 'bricks_render_icon' ) ) {
     function bricks_render_icon( $icon_settings, $classes = [] ) {
         if ( empty( $icon_settings ) || ! is_array( $icon_settings ) || empty( $icon_settings['icon'] ) ) {
@@ -76,6 +153,16 @@ if ( ! class_exists( 'Like_Button_Element' ) ) {
                 'default'     => esc_html__( 'Unlike', 'snn' ),
                 'placeholder' => esc_html__( 'Unlike', 'snn' ),
                 'description' => '',
+            ];
+
+            $this->controls['usage_info'] = [
+                'tab'     => 'content',
+                'type'    => 'info',
+                'content' => wp_kses_post(
+                    'Logged-in users only. Each click saves the post to the user\'s likes, so it works as a favorite button inside any query loop (posts, products).<br><br>'
+                    . 'To list a user\'s favorites, enable "Use query editor (PHP)" on a query loop and return:<br>'
+                    . '<code>return [ \'post_type\' =&gt; \'any\', \'post__in\' =&gt; snn_get_user_likes_user_based( get_current_user_id() ) ?: [ 0 ] ];</code>'
+                ),
             ];
         }
 
@@ -184,17 +271,19 @@ if ( is_user_logged_in() ) {
         ]);
     } );
 
-    add_action('rest_authentication_errors', function ( $result ) {
-        if ( strpos( $_SERVER['REQUEST_URI'], 'snn/v1/' ) !== false ) {
-            return true;
-        }
-        return $result;
-    }, 99);
-
     /**
      * FRONTEND JS (IN FOOTER)
+     *
+     * Requests below send the standard WordPress REST nonce in the X-WP-Nonce header.
+     * That is what preserves the logged-in identity for cookie-authenticated fetches —
+     * without it, core's rest_cookie_check_errors() calls wp_set_current_user(0) and the
+     * request runs as a logged-out visitor, so snn_handle_like() would reject it.
+     *
+     * Do NOT "fix" that by short-circuiting the rest_authentication_errors filter: doing
+     * so disables nonce validation for every REST route on the site, not just these two,
+     * which turns the whole REST API into a CSRF target.
      */
-    add_action( 'wp_footer', function () { 
+    add_action( 'wp_footer', function () {
         // Redundant check, but good for safety. The parent check already handles this.
         if ( ! is_user_logged_in() ) {
             return;
@@ -204,7 +293,8 @@ if ( is_user_logged_in() ) {
         ?>
 
 <script>
-    var snn_token = "<?php echo $token; ?>";
+    var snn_token = "<?php echo esc_js( $token ); ?>";
+    var snn_rest_nonce = "<?php echo esc_js( wp_create_nonce( 'wp_rest' ) ); ?>";
     if (!localStorage.getItem('snn_token')) {
         localStorage.setItem('snn_token', snn_token);
     } else {
@@ -215,8 +305,11 @@ if ( is_user_logged_in() ) {
         document.querySelectorAll('.brxe-like-button').forEach(function(button) {
             const identifier = button.getAttribute('data-identifier');
             if (!identifier) return;
-            let url = "<?php echo rest_url('snn/v1/'); ?>" + snn_token + "/get-likes?identifier=" + encodeURIComponent(identifier) + "&loggedOnly=true";
-            fetch(url)
+            let url = "<?php echo esc_url( rest_url('snn/v1/') ); ?>" + snn_token + "/get-likes?identifier=" + encodeURIComponent(identifier) + "&loggedOnly=true";
+            fetch(url, {
+                headers: { 'X-WP-Nonce': snn_rest_nonce },
+                credentials: 'same-origin'
+            })
                 .then(response => response.json())
                 .then(data => {
                     button.querySelector('.default-icon').style.display = data.liked ? 'none' : 'inline';
@@ -239,9 +332,13 @@ if ( is_user_logged_in() ) {
     function snn_likeButton(el) {
         const identifier = el.getAttribute('data-identifier');
         el.classList.add('snn-loading');
-        fetch("<?php echo rest_url('snn/v1/'); ?>" + snn_token + "/like", {
+        fetch("<?php echo esc_url( rest_url('snn/v1/') ); ?>" + snn_token + "/like", {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+                'Content-Type': 'application/json',
+                'X-WP-Nonce': snn_rest_nonce
+            },
+            credentials: 'same-origin',
             body: JSON.stringify({ identifier: identifier, loggedOnly: 'true' })
         })
         .then(response => response.json())

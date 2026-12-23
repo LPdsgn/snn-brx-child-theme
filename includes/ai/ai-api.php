@@ -43,23 +43,35 @@ if ( ! defined( 'ABSPATH' ) ) {
  * @return array An associative array containing the AI configuration.
  */
 function snn_get_ai_api_config() {
-    $ai_provider          = get_option('snn_ai_provider', 'openai');
-    $openai_api_key       = get_option('snn_openai_api_key', '');
-    $openai_model         = get_option('snn_openai_model', 'gpt-4.1-mini');
+    $ai_provider          = get_option('snn_ai_provider', 'openrouter');
     $openrouter_api_key   = get_option('snn_openrouter_api_key', '');
     $openrouter_model     = get_option('snn_openrouter_model', '');
+    $openrouter_model_provider = get_option('snn_openrouter_model_provider', '');
     $openrouter_image_model = get_option('snn_openrouter_image_model', '');
+    $openrouter_image_model_provider = get_option('snn_openrouter_image_model_provider', '');
     $system_prompt        = get_option(
         'snn_system_prompt',
         'You are a helpful assistant that helps with content creation or manipulation. You work inside wordpress. User usually changes a website content. Keep the content length as similar the existing content when you are editing or follow the users instructions accordingly. Dont generate markdown. Only respond with the needed content and nothing else always!'
     );
 
-    // Retrieve the desired response format type from settings
-    $response_format_type = get_option('snn_ai_response_format_type', 'none'); // e.g., 'none', 'json_object'
-
     // Retrieve multimodal configuration settings
     $image_aspect_ratio = get_option('snn_ai_image_aspect_ratio', '16:9');
     $image_size         = get_option('snn_ai_image_size', '1K');
+
+    // Retrieve generation parameters
+    $temperature        = get_option('snn_ai_temperature', '0.7');
+    $max_tokens         = get_option('snn_ai_max_tokens', '16000');
+    $top_p              = get_option('snn_ai_top_p', '1');
+    $frequency_penalty  = get_option('snn_ai_frequency_penalty', '0');
+    $presence_penalty   = get_option('snn_ai_presence_penalty', '0');
+
+    // Prepare image_config for image generation settings
+    $imageConfig = [
+        'aspect_ratio' => $image_aspect_ratio,
+        'image_size'   => $image_size,
+        'image_model'  => $openrouter_image_model,
+        'image_model_provider' => $openrouter_image_model_provider,
+    ];
 
     $apiKey      = '';
     $model       = '';
@@ -70,17 +82,15 @@ function snn_get_ai_api_config() {
         $model       = get_option('snn_custom_model', '');
         $apiEndpoint = get_option('snn_custom_api_endpoint', '');
     } elseif ($ai_provider === 'anthropic') {
+        // Pompeii Alive: Anthropic through its OpenAI-compatible endpoint, so every caller keeps the
+        // OpenAI request/response shape. ai-proxy.php strips the fields that endpoint rejects.
         $apiKey      = get_option('snn_anthropic_api_key', '');
-        $model       = get_option('snn_anthropic_model', 'claude-sonnet-4-20250514');
-        $apiEndpoint = 'https://api.anthropic.com/v1/messages';
-    } elseif ($ai_provider === 'openrouter') {
+        $model       = get_option('snn_anthropic_model', 'claude-sonnet-5-6');
+        $apiEndpoint = 'https://api.anthropic.com/v1/chat/completions';
+    } else { // Default to 'openrouter'
         $apiKey      = $openrouter_api_key;
         $model       = $openrouter_model;
         $apiEndpoint = 'https://openrouter.ai/api/v1/chat/completions';
-    } else { // Default to 'openai'
-        $apiKey      = $openai_api_key;
-        $model       = $openai_model;
-        $apiEndpoint = 'https://api.openai.com/v1/chat/completions';
     }
 
     $action_presets = get_option('snn_ai_action_presets', []);
@@ -88,29 +98,21 @@ function snn_get_ai_api_config() {
         $action_presets = [];
     }
 
-    // Prepare the response format payload based on the setting
-    $responseFormat = [];
-    if ($response_format_type === 'json_object') {
-        $responseFormat = ['type' => 'json_object'];
-    }
-
-    // Prepare image_config for image generation settings
-    $imageConfig = [
-        'aspect_ratio' => $image_aspect_ratio,
-        'image_size'   => $image_size,
-        'image_model'  => $openrouter_image_model,
-    ];
-
     // Build the configuration array
     $config = [
         'provider'        => $ai_provider,
         'apiKey'          => $apiKey,
         'model'           => $model,
+        'modelProvider'   => $ai_provider === 'custom' ? '' : $openrouter_model_provider,
         'apiEndpoint'     => $apiEndpoint,
         'systemPrompt'    => $system_prompt,
         'actionPresets'   => array_values($action_presets),
-        'responseFormat'  => $responseFormat,
-        'imageConfig'     => $imageConfig,
+        'temperature'        => $temperature,
+        'maxTokens'          => $max_tokens,
+        'topP'               => $top_p,
+        'frequencyPenalty'   => $frequency_penalty,
+        'presencePenalty'    => $presence_penalty,
+        'imageConfig'        => $imageConfig,
     ];
 
     return $config;

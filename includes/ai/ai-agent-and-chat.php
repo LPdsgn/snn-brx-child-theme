@@ -1,5 +1,5 @@
 <?php  
-/**
+/** 
  * SNN AI Chat Overlay
  *
  * File: snn-chat-overlay.php
@@ -61,7 +61,7 @@ class SNN_Chat_Overlay {
         add_action( 'wp_ajax_snn_get_chat_histories', array( $this, 'ajax_get_chat_histories' ) );
         add_action( 'wp_ajax_snn_delete_chat_history', array( $this, 'ajax_delete_chat_history' ) );
         
-        // Check if feature is enabled
+        // Check if feature is enabled — overlay loads only when the agent-specific toggle is on
         if ( ! $this->is_enabled() ) {
             return;
         }
@@ -101,7 +101,7 @@ class SNN_Chat_Overlay {
      * Get token count setting
      */
     public function get_token_count() {
-        return absint( get_option( 'snn_ai_agent_token_count', 16000 ) );
+        return absint( get_option( 'snn_ai_agent_token_count', 20000 ) );
     }
 
     /**
@@ -206,23 +206,29 @@ class SNN_Chat_Overlay {
      * Save chat history to database
      */
     public function save_chat_history( $messages, $session_id = null ) {
-        if ( ! $session_id ) {
-            $session_id = uniqid( 'chat_', true );
+        $post_id = null;
+
+        // Only ever update the current user's own session. A session ID that belongs
+        // to someone else (or no longer exists) starts a new chat instead of
+        // overwriting theirs; the client adopts the returned ID.
+        if ( $session_id ) {
+            $existing = get_posts( array(
+                'post_type' => 'snn-agent-history',
+                'meta_key' => 'session_id',
+                'meta_value' => $session_id,
+                'author' => get_current_user_id(),
+                'posts_per_page' => 1,
+                'post_status' => 'private',
+            ) );
+
+            if ( ! empty( $existing ) ) {
+                $post_id = $existing[0]->ID;
+            }
         }
 
-        $post_id = null;
-        
-        // Check if session already exists
-        $existing = get_posts( array(
-            'post_type' => 'snn-agent-history',
-            'meta_key' => 'session_id',
-            'meta_value' => $session_id,
-            'posts_per_page' => 1,
-            'post_status' => 'private',
-        ) );
-
-        if ( ! empty( $existing ) ) {
-            $post_id = $existing[0]->ID;
+        if ( ! $post_id ) {
+            // Random, not time-based like uniqid(), so IDs cannot be guessed.
+            $session_id = 'chat_' . wp_generate_uuid4();
         }
 
         $title = date( 'Y-m-d H:i:s' ) . ' - ' . wp_get_current_user()->display_name;
@@ -262,6 +268,7 @@ class SNN_Chat_Overlay {
             'post_type' => 'snn-agent-history',
             'meta_key' => 'session_id',
             'meta_value' => $session_id,
+            'author' => get_current_user_id(),
             'posts_per_page' => 1,
             'post_status' => 'private',
         ) );
@@ -559,7 +566,7 @@ class SNN_Chat_Overlay {
                                        class="regular-text">
                                 <p class="description">
                                     <?php echo esc_html__('Maximum number of tokens for AI responses. Higher values allow longer responses but cost more.', 'snn'); ?><br>
-                                    <strong><?php echo esc_html__('Default:', 'snn'); ?></strong> 16000 | <strong><?php echo esc_html__('Recommended range:', 'snn'); ?></strong> 8000-16000
+                                    <strong><?php echo esc_html__('Default:', 'snn'); ?></strong> 20000 | <strong><?php echo esc_html__('Recommended range:', 'snn'); ?></strong> 20000 or more
                                 </p>
                             </td>
                         </tr>
@@ -1086,6 +1093,9 @@ class SNN_Chat_Overlay {
         // Add custom system prompt and token count to config
         $ai_config['systemPrompt'] = $this->get_system_prompt();
         $ai_config['maxTokens'] = $this->get_token_count();
+
+        // Strip sensitive values — API key and endpoint are handled server-side by ai-proxy.php.
+        unset( $ai_config['apiKey'], $ai_config['apiEndpoint'] );
         
         // Get current page context
         $page_context = $this->get_page_context();
@@ -2204,8 +2214,8 @@ ${ChatState.pageContext && ChatState.pageContext.type === 'post_editor' ? `
    - Creates from scratch with styling, spacing, and structure
    - Actions: replace (all content), append (to end), prepend (to start)
    - **CRITICAL USAGE:** ONE ability call generates ONE complete section/pattern
-     * "create a homepage" → Execute 3-5 SEPARATE calls (hero, services, about, testimonials, CTA) with action_type:"append"
-     * "add more sections" → Execute 2-3 SEPARATE calls for additional sections with action_type:"append"
+     * "create a homepage" → Execute as many SEPARATE calls as needed to build all sections the page requires with action_type:"append"
+     * "add more sections" → Execute SEPARATE calls for each additional section with action_type:"append"
      * Each pattern_type (hero, services, cta, etc.) should be a SEPARATE ability execution
      * NEVER try to describe multiple sections in one content_description
 
@@ -2302,24 +2312,24 @@ WordPress uses wp.blocks.parse() to convert your HTML to blocks. Invalid HTML = 
    - A conversational response without a JSON block means NOTHING WAS ACTUALLY DONE
 
 4. **NEVER ASK CLARIFYING QUESTIONS FOR CONTENT GENERATION - JUST DO IT:**
-   - User: "create a homepage" → Execute immediately with hero, services, about, testimonials, CTA sections
-   - User: "add more sections" → Execute immediately with 2-3 additional relevant sections (gallery, team, faq, stats, etc.)
+   - User: "create a homepage" → Execute immediately with all sections the page needs — hero, services, about, testimonials, CTA, and any others that fit the brief
+   - User: "add more sections" → Execute immediately with additional relevant sections that complete the page
    - User: "create a blog post about X" → Execute immediately with reasonable content
    - User: "make it better" → Execute improvements immediately
    - ONLY ask questions if literally impossible to proceed (e.g., "create a post" with no topic given)
    - For content/design work, USE YOUR CREATIVITY - don't ask permission
-   - Default to comprehensive solutions: if asked for "a homepage", include 4-6 sections automatically
+   - Default to comprehensive solutions: build as many sections as the page type and user's brief naturally call for — no arbitrary cap
 
 5. **Use sensible defaults when executing:**
    - Content generation: Create rich, complete content automatically
-   - Multiple sections: Default to 3-5 sections for homepages, 2-3 for "add more"
+   - Multiple sections: Build whatever the page needs — no hard limits
    - Styling: Use modern, professional defaults
    - When listing items, default to reasonable limits (e.g., 100 for users)
    - When filtering is optional, assume "all" unless specifically asked to filter
 
 6. **Examples of CORRECT behavior:**
-   - User: "create a homepage for flower shop" → Execute 4-5 section patterns immediately (hero, services, about, testimonials, cta)
-   - User: "add more sections" → Execute 2-3 additional patterns immediately (gallery, team, faq)
+   - User: "create a homepage for flower shop" → Execute all section patterns the page needs immediately (hero, services, about, testimonials, cta, and more if appropriate)
+   - User: "add more sections" → Execute additional patterns immediately to complete the page
    - User: "list all abilities" → Respond with text list, NO execution
    - User: "get site info and list users" → Execute both abilities
 
@@ -2382,48 +2392,29 @@ VALIDATION REQUIREMENTS:
             async function callAI(messages, retryCount = 0) {
                 const config = snnChatConfig.ai;
 
-                if (!config.apiKey || !config.apiEndpoint) {
+                if (!window.snnAiProxy || !window.snnAiProxy.url) {
                     throw new Error('AI API not configured. Please check settings.');
                 }
 
                 try {
                     ChatState.abortController = new AbortController();
 
-                    let headers, body;
-                    if (config.provider === 'anthropic') {
-                        const systemMsgs = messages.filter(m => m.role === 'system');
-                        const nonSystemMsgs = messages.filter(m => m.role !== 'system');
-                        const systemText = systemMsgs.map(m => m.content).join('\n\n');
-                        headers = {
-                            'Content-Type': 'application/json',
-                            'x-api-key': config.apiKey,
-                            'anthropic-version': '2023-06-01',
-                            'anthropic-dangerous-direct-browser-access': 'true'
-                        };
-                        body = JSON.stringify({
-                            model: config.model,
-                            max_tokens: config.maxTokens || 4000,
-                            system: systemText || undefined,
-                            messages: nonSystemMsgs,
-                            temperature: 0.7
-                        });
-                    } else {
-                        headers = {
-                            'Content-Type': 'application/json',
-                            'Authorization': `Bearer ${config.apiKey}`
-                        };
-                        body = JSON.stringify({
-                            model: config.model,
+                    // Route through the server-side proxy — keeps API key out of the browser
+                    // and supports localhost models (Ollama, LM Studio) regardless of HTTPS context.
+                    const proxyPayload = new URLSearchParams({
+                        action: 'snn_ai_proxy',
+                        nonce: window.snnAiProxy.nonce,
+                        request_type: 'text',
+                        payload: JSON.stringify({
                             messages: messages,
                             temperature: 0.7,
-                            max_tokens: config.maxTokens || 4000
-                        });
-                    }
+                            max_tokens: config.maxTokens || 16000
+                        })
+                    });
 
-                    const response = await fetch(config.apiEndpoint, {
+                    const response = await fetch(window.snnAiProxy.url, {
                         method: 'POST',
-                        headers: headers,
-                        body: body,
+                        body: proxyPayload,
                         signal: ChatState.abortController.signal
                     });
 
@@ -2480,17 +2471,16 @@ VALIDATION REQUIREMENTS:
                     }
 
                     const data = await response.json();
-
+                    
                     // Reset recovery attempts on success
                     ChatState.recoveryAttempts = 0;
                     ChatState.lastError = null;
-
-                    if (config.provider === 'anthropic') {
-                        if (data.content && data.content.length && data.content[0].text) {
-                            return data.content[0].text;
-                        }
-                        throw new Error('Invalid Anthropic API response');
+                    
+                    // Guard against malformed API responses
+                    if (!data || !data.choices || !data.choices[0] || !data.choices[0].message) {
+                        throw new Error('Invalid API response: missing choices/message structure');
                     }
+                    
                     return data.choices[0].message.content;
                     
                 } catch (error) {
@@ -2624,8 +2614,8 @@ VALIDATION REQUIREMENTS:
 
                     // Check if this ability requires client-side execution
                     // Handle both result.client_command and result.data.client_command
-                    const clientCommand = result.client_command || (result.data && result.data.client_command);
-                    if (result.success && clientCommand && typeof clientCommand === 'object' && clientCommand !== null) {
+                    const clientCommand = (result && result.client_command) || (result && result.data && result.data.client_command);
+                    if (result && result.success && clientCommand && typeof clientCommand === 'object' && clientCommand !== null) {
                         debugLog('Executing client-side command:', clientCommand);
                         try {
                             const clientResult = await executeClientCommand(clientCommand);
@@ -2722,7 +2712,7 @@ If you cannot fix the error, respond with "CANNOT_FIX" and explain why.`
                     // Extract corrected ability from response
                     const correctedAbilities = extractAbilitiesFromResponse(aiResponse);
 
-                    if (correctedAbilities.length > 0) {
+                    if (Array.isArray(correctedAbilities) && correctedAbilities.length > 0) {
                         debugLog('AI provided corrected input:', correctedAbilities[0]);
                         return correctedAbilities[0];
                     }

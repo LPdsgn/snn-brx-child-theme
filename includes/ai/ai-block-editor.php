@@ -37,7 +37,7 @@ function snn_enqueue_block_editor_ai_assets() {
     $config = snn_get_ai_api_config();
 
     // Only proceed if we have valid configuration
-    if ( empty( $config['apiKey'] ) || empty( $config['apiEndpoint'] ) ) {
+    if ( empty( $config['apiEndpoint'] ) ) {
         return;
     }
 
@@ -62,15 +62,17 @@ function snn_enqueue_block_editor_ai_assets() {
         }
     }
 
-    // Pass config to JavaScript
+    // Pass config to JavaScript (no apiKey/apiEndpoint — handled server-side by ai-proxy.php)
     wp_localize_script('wp-plugins', 'snnAiConfig', array(
-        'provider' => $config['provider'],
-        'apiKey' => $config['apiKey'],
         'model' => $config['model'],
         'systemPrompt' => $config['systemPrompt'],
-        'apiEndpoint' => $config['apiEndpoint'],
         'actionPresets' => $config['actionPresets'],
         'imageConfig' => $config['imageConfig'],
+        'temperature' => $config['temperature'],
+        'maxTokens' => $config['maxTokens'],
+        'topP' => $config['topP'],
+        'frequencyPenalty' => $config['frequencyPenalty'],
+        'presencePenalty' => $config['presencePenalty'],
         'postId' => $post_id,
         'ajaxUrl' => admin_url('admin-ajax.php'),
         'nonce' => wp_create_nonce('snn_ai_image_save'),
@@ -102,7 +104,7 @@ function snn_add_block_editor_ai_panel() {
     $config = snn_get_ai_api_config();
 
     // Only proceed if we have valid configuration
-    if ( empty( $config['apiKey'] ) || empty( $config['apiEndpoint'] ) ) {
+    if ( empty( $config['apiEndpoint'] ) ) {
         return;
     }
 
@@ -452,48 +454,6 @@ function snn_add_block_editor_ai_panel() {
     (function() {
         'use strict';
 
-        function snnBuildAIRequest(config, messages, extraBody = {}) {
-            if (config.provider === 'anthropic') {
-                const systemMsgs = messages.filter(m => m.role === 'system');
-                const nonSystemMsgs = messages.filter(m => m.role !== 'system');
-                const systemText = systemMsgs.map(m => m.content).join('\n\n');
-                return {
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'x-api-key': config.apiKey,
-                        'anthropic-version': '2023-06-01',
-                        'anthropic-dangerous-direct-browser-access': 'true'
-                    },
-                    body: JSON.stringify(Object.assign({
-                        model: config.model,
-                        max_tokens: extraBody.max_tokens || 4096,
-                        system: systemText || undefined,
-                        messages: nonSystemMsgs
-                    }, extraBody, { max_tokens: extraBody.max_tokens || 4096 }))
-                };
-            }
-            return {
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${config.apiKey}`
-                },
-                body: JSON.stringify(Object.assign({ model: config.model, messages }, extraBody))
-            };
-        }
-
-        function snnParseAIResponse(config, data) {
-            if (config.provider === 'anthropic') {
-                if (data.content && data.content.length && data.content[0].text) {
-                    return data.content[0].text.trim();
-                }
-                return null;
-            }
-            if (data.choices && data.choices.length && data.choices[0].message && data.choices[0].message.content) {
-                return data.choices[0].message.content.trim();
-            }
-            return null;
-        }
-
         // Wait for WordPress editor to be ready
         function initAIPanel() {
             if (!window.wp || !window.wp.data || !window.wp.plugins || !window.wp.element || !window.wp.editPost) {
@@ -506,12 +466,15 @@ function snn_add_block_editor_ai_panel() {
 
             // Get config from localized script
             const config = window.snnAiConfig || {
-                apiKey: <?php echo json_encode($config['apiKey']); ?>,
                 model: <?php echo json_encode($config['model']); ?>,
                 systemPrompt: <?php echo json_encode($config['systemPrompt']); ?>,
-                apiEndpoint: <?php echo json_encode($config['apiEndpoint']); ?>,
                 actionPresets: <?php echo json_encode($config['actionPresets']); ?>,
                 imageConfig: <?php echo json_encode($config['imageConfig']); ?>,
+                temperature: <?php echo json_encode($config['temperature']); ?>,
+                maxTokens: <?php echo json_encode($config['maxTokens']); ?>,
+                topP: <?php echo json_encode($config['topP']); ?>,
+                frequencyPenalty: <?php echo json_encode($config['frequencyPenalty']); ?>,
+                presencePenalty: <?php echo json_encode($config['presencePenalty']); ?>,
                 postId: <?php echo json_encode($post_id); ?>,
                 ajaxUrl: <?php echo json_encode(admin_url('admin-ajax.php')); ?>,
                 nonce: <?php echo json_encode(wp_create_nonce('snn_ai_image_save')); ?>,
@@ -769,7 +732,7 @@ function snn_add_block_editor_ai_panel() {
                     console.warn("SNN AI: Request already pending.");
                     return;
                 }
-                if (!config.apiKey) {
+                if (!config.apiKey && !(window.snnAiProxy && window.snnAiProxy.url)) {
                     console.error("SNN AI: API Key missing.");
                     responseDiv.textContent = "Error: API Key missing in settings.";
                     responseDiv.style.display = 'block';
@@ -830,28 +793,22 @@ function snn_add_block_editor_ai_panel() {
                 }
 
                 try {
-                    const reqOpts = snnBuildAIRequest(config, messages);
-                    const fetchResponse = await fetch(config.apiEndpoint, {
-                        method: 'POST',
-                        headers: reqOpts.headers,
-                        body: reqOpts.body
-                    });
-
-                    if (!fetchResponse.ok) {
-                        const errorData = await fetchResponse.json().catch(() => ({}));
-                        let errorMsg = `API Error: ${fetchResponse.status} ${fetchResponse.statusText}`;
-                        if (errorData.error && errorData.error.message) {
-                            errorMsg += ` - ${errorData.error.message}`;
-                        } else if (fetchResponse.status === 401) {
-                            errorMsg += ' - Check API key.';
-                        } else if (fetchResponse.status === 429) {
-                            errorMsg += ' - Quota exceeded.';
+                    const data = await SNN_AI_Helpers.makeTextCompletion({
+                        apiEndpoint: config.apiEndpoint,
+                        apiKey: config.apiKey,
+                        model: config.model,
+                        messages: messages,
+                        provider: config.modelProvider,
+                        temperature: parseFloat(config.temperature) || 0.7,
+                        maxTokens: parseInt(config.maxTokens) || 16000,
+                        additionalParams: {
+                            top_p: parseFloat(config.topP) ?? 1,
+                            frequency_penalty: parseFloat(config.frequencyPenalty) ?? 0,
+                            presence_penalty: parseFloat(config.presencePenalty) ?? 0
                         }
-                        throw new Error(errorMsg);
-                    }
-
-                    const data = await fetchResponse.json();
-                    aiResponse = snnParseAIResponse(config, data);
+                    });
+                    
+                    aiResponse = SNN_AI_Helpers.extractContent(data);
                     if (aiResponse) {
                         responseDiv.textContent = aiResponse;
                         responseDiv.style.display = 'block';
@@ -1053,7 +1010,7 @@ function snn_add_block_editor_ai_panel() {
                     console.warn("SNN AI: Image request already pending.");
                     return;
                 }
-                if (!config.apiKey) {
+                if (!config.apiKey && !(window.snnAiProxy && window.snnAiProxy.url)) {
                     console.error("SNN AI: API Key missing.");
                     alert("Error: API Key missing in settings.");
                     return;
@@ -1167,75 +1124,26 @@ function snn_add_block_editor_ai_panel() {
                         });
                     }
 
-                    const requestBody = {
+                    const imageData = await SNN_AI_Helpers.makeImageGeneration({
+                        apiEndpoint: imageApiEndpoint,
+                        apiKey: config.apiKey,
                         model: config.imageConfig.image_model,
                         messages: messages,
-                        modalities: ['image', 'text'],
-                        image_config: {
-                            aspect_ratio: config.imageConfig.aspect_ratio,
-                            image_size: config.imageConfig.image_size
-                        }
-                    };
-
-                    const fetchResponse = await fetch(imageApiEndpoint, {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'Authorization': `Bearer ${config.apiKey}`
-                        },
-                        body: JSON.stringify(requestBody)
+                        provider: config.imageConfig.image_model_provider,
+                        aspectRatio: config.imageConfig.aspect_ratio,
+                        imageSize: config.imageConfig.image_size
                     });
 
-                    if (!fetchResponse.ok) {
-                        const errorData = await fetchResponse.json().catch(() => ({}));
-                        let errorMsg = `API Error: ${fetchResponse.status} ${fetchResponse.statusText}`;
-                        if (errorData.error && errorData.error.message) {
-                            errorMsg += ` - ${errorData.error.message}`;
-                        }
-                        throw new Error(errorMsg);
-                    }
-
-                    const data = await fetchResponse.json();
-
                     // Extract image URL from response
-                    if (data.choices && data.choices.length && data.choices[0].message) {
-                        const message = data.choices[0].message;
-
-                        // Check if images array exists (primary method for image models)
-                        if (message.images && message.images.length > 0) {
-                            // Handle both {url: "..."} and {image_url: {url: "..."}} structures
-                            if (message.images[0].image_url && message.images[0].image_url.url) {
-                                generatedImageUrl = message.images[0].image_url.url;
-                            } else if (message.images[0].url) {
-                                generatedImageUrl = message.images[0].url;
-                            }
-                        }
-                        // Fallback: try to extract from content if it's a markdown URL or data URL
-                        if (!generatedImageUrl && message.content) {
-                            const content = message.content;
-                            // Try markdown format first
-                            const markdownMatch = content.match(/!\[.*?\]\(((?:https?:\/\/|data:image\/).*?)\)/);
-                            if (markdownMatch && markdownMatch[1]) {
-                                generatedImageUrl = markdownMatch[1];
-                            } else {
-                                // Try plain URL or data URL
-                                const urlMatch = content.match(/((?:https?:\/\/|data:image\/)[^\s]+)/);
-                                if (urlMatch && urlMatch[1]) {
-                                    generatedImageUrl = urlMatch[1];
-                                }
-                            }
-                        }
-
-                        if (generatedImageUrl) {
-                            imagePreviewImg.src = generatedImageUrl;
-                            imagePreview.style.display = 'block';
-                            imageRegenerateButton.style.display = 'inline-block';
-                            imageSaveButton.style.display = 'inline-block';
-                        } else {
-                            throw new Error('No image URL found in response.');
-                        }
+                    generatedImageUrl = SNN_AI_Helpers.extractImageUrl(imageData);
+                    
+                    if (generatedImageUrl) {
+                        imagePreviewImg.src = generatedImageUrl;
+                        imagePreview.style.display = 'block';
+                        imageRegenerateButton.style.display = 'inline-block';
+                        imageSaveButton.style.display = 'inline-block';
                     } else {
-                        throw new Error('Unexpected image API response format.');
+                        throw new Error('No image URL found in response.');
                     }
                 } catch (error) {
                     alert(`Error: ${error.message}`);

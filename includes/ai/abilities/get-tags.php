@@ -10,8 +10,8 @@ function snn_register_get_tags_ability() {
     wp_register_ability(
         'snn/get-tags',
         array(
-            'label'       => __( 'Get Tags', 'wp-abilities' ),
-            'description' => __( 'Retrieves post tags (post_tag taxonomy) with ID, name, slug, post count, tag archive URL, and description. Can show/hide empty tags and limit result count. Returns flat list of all tags. This is a convenience wrapper for get-terms with taxonomy="post_tag". Use this for quick tag listings, tag clouds, or when you specifically need post tags. For more advanced filtering, custom taxonomies, or hierarchical terms, use get-terms or list-taxonomies instead.', 'wp-abilities' ),
+            'label'       => __( 'Get Tags', 'snn' ),
+            'description' => __( 'Retrieves post tags (post_tag taxonomy) with ID, name, slug, post count, tag archive URL, and description. Can show/hide empty tags and limit result count. Returns flat list of all tags. This is a convenience wrapper for get-terms with taxonomy="post_tag". Use this for quick tag listings, tag clouds, or when you specifically need post tags. For more advanced filtering, custom taxonomies, or hierarchical terms, use get-terms or list-taxonomies instead.', 'snn' ),
             'category'    => 'taxonomy',
             'input_schema' => array(
                 'type'       => 'object',
@@ -57,19 +57,22 @@ function snn_register_get_tags_ability() {
 
                 $result = array();
                 foreach ( $tags as $tag ) {
+                    $tag_link = get_term_link( $tag );
                     $result[] = array(
                         'id'    => $tag->term_id,
                         'name'  => $tag->name,
                         'slug'  => $tag->slug,
                         'count' => $tag->count,
-                        'url'   => get_term_link( $tag ),
+                        'url'   => is_wp_error( $tag_link ) ? '' : $tag_link,
                         'description' => $tag->description,
                     );
                 }
 
                 return $result;
             },
-            'permission_callback' => '__return_true',
+            'permission_callback' => function() {
+                return current_user_can( 'edit_posts' );
+            },
             'meta' => array(
                 'show_in_rest' => true,
                 'readonly'     => true,

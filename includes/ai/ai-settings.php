@@ -53,11 +53,11 @@ function snn_register_ai_settings() {
     register_setting('snn_ai_settings_group', 'snn_ai_provider', [
         'default' => 'openai',
     ]);
-    register_setting('snn_ai_settings_group', 'snn_openai_api_key');
-    register_setting('snn_ai_settings_group', 'snn_openai_model');
     register_setting('snn_ai_settings_group', 'snn_openrouter_api_key');
     register_setting('snn_ai_settings_group', 'snn_openrouter_model');
+    register_setting('snn_ai_settings_group', 'snn_openrouter_model_provider');
     register_setting('snn_ai_settings_group', 'snn_openrouter_image_model');
+    register_setting('snn_ai_settings_group', 'snn_openrouter_image_model_provider');
     register_setting('snn_ai_settings_group', 'snn_system_prompt');
     register_setting('snn_ai_settings_group', 'snn_ai_action_presets', [
         'type' => 'array',
@@ -82,17 +82,222 @@ function snn_register_ai_settings() {
         'type' => 'string',
         'default' => '1K',
     ]);
+
+    // 3. Register generation parameter settings (shared across all providers)
+    register_setting('snn_ai_settings_group', 'snn_ai_temperature', [
+        'type' => 'string',
+        'default' => '0.7',
+    ]);
+    register_setting('snn_ai_settings_group', 'snn_ai_max_tokens', [
+        'type' => 'string',
+        'default' => '16000',
+    ]);
+    register_setting('snn_ai_settings_group', 'snn_ai_top_p', [
+        'type' => 'string',
+        'default' => '1',
+    ]);
+    register_setting('snn_ai_settings_group', 'snn_ai_frequency_penalty', [
+        'type' => 'string',
+        'default' => '0',
+    ]);
+    register_setting('snn_ai_settings_group', 'snn_ai_presence_penalty', [
+        'type' => 'string',
+        'default' => '0',
+    ]);
 }
 add_action('admin_init', 'snn_register_ai_settings');
+
+/**
+ * AJAX handler for testing AI connection.
+ * Works for both OpenRouter and Custom providers.
+ * Sends a minimal message and reports every step with colour-coded logs.
+ */
+add_action('wp_ajax_snn_ai_test_connection', 'snn_ai_test_connection_handler');
+function snn_ai_test_connection_handler() {
+    check_ajax_referer('snn_ai_test_connection_nonce', 'nonce');
+
+    if (!current_user_can('manage_options')) {
+        wp_send_json(array('success' => false, 'logs' => array(
+            array('type' => 'error', 'message' => 'Unauthorized.')
+        )));
+    }
+
+    $logs = array();
+
+    // Read settings
+    $ai_enabled  = get_option('snn_ai_enabled', 'no');
+    $ai_provider = get_option('snn_ai_provider', 'openrouter');
+
+    if ($ai_enabled !== 'yes') {
+        $logs[] = array('type' => 'error', 'message' => 'AI Features are currently DISABLED. Enable them first.');
+        wp_send_json(array('success' => false, 'logs' => $logs, 'settings' => array()));
+    }
+
+    $logs[] = array('type' => 'info', 'message' => 'AI Features: ENABLED');
+    $logs[] = array('type' => 'info', 'message' => 'Provider: ' . strtoupper($ai_provider));
+
+    // Get config via the central helper
+    if (!function_exists('snn_get_ai_api_config')) {
+        $logs[] = array('type' => 'error', 'message' => 'AI configuration helper not found.');
+        wp_send_json(array('success' => false, 'logs' => $logs, 'settings' => array()));
+    }
+
+    $config = snn_get_ai_api_config();
+
+    // Build settings summary
+    $settings = array(
+        'Provider'      => strtoupper($ai_provider),
+        'Endpoint'      => $config['apiEndpoint'] ?: '(not set)',
+        'Model'         => $config['model'] ?: '(not set)',
+        'API Key'       => !empty($config['apiKey']) ? '(set — ' . substr($config['apiKey'], 0, 8) . '...)' : '(not set)',
+        'Temperature'   => $config['temperature'],
+        'Max Tokens'    => $config['maxTokens'],
+    );
+
+    if ($ai_provider === 'openrouter' && !empty($config['modelProvider'])) {
+        $settings['Model Provider'] = $config['modelProvider'];
+    }
+
+    // Validate endpoint
+    if (empty($config['apiEndpoint'])) {
+        $logs[] = array('type' => 'error', 'message' => 'No API endpoint configured. Please set one in the settings above.');
+        wp_send_json(array('success' => false, 'logs' => $logs, 'settings' => $settings));
+    }
+
+    $logs[] = array('type' => 'info', 'message' => 'Endpoint: ' . $config['apiEndpoint']);
+
+    // Validate model
+    if (empty($config['model'])) {
+        $logs[] = array('type' => 'error', 'message' => 'No model selected. Please choose a model in the settings above.');
+        wp_send_json(array('success' => false, 'logs' => $logs, 'settings' => $settings));
+    }
+
+    $logs[] = array('type' => 'info', 'message' => 'Model: ' . $config['model']);
+
+    // Check API key (optional for local models)
+    if (empty($config['apiKey'])) {
+        $logs[] = array('type' => 'warning', 'message' => 'No API key set. This is fine for local models (Ollama, LM Studio) but required for OpenRouter.');
+    } else {
+        $logs[] = array('type' => 'info', 'message' => 'API key is set (' . substr($config['apiKey'], 0, 8) . '...)');
+    }
+
+    // Build test message
+    $test_messages = array(
+        array('role' => 'system', 'content' => 'You are a connection tester. Reply with exactly: "OK - Connection successful." and nothing else.'),
+        array('role' => 'user', 'content' => 'Test connection. Reply with the confirmation phrase.'),
+    );
+
+    $body = array(
+        'model'       => $config['model'],
+        'messages'    => $test_messages,
+        'temperature' => floatval($config['temperature']),
+        'max_tokens'  => 50, // Tiny response for testing
+    );
+
+    // Add provider routing for OpenRouter
+    if ($ai_provider === 'openrouter' && !empty($config['modelProvider'])) {
+        $body['provider'] = array(
+            'order'           => array($config['modelProvider']),
+            'allow_fallbacks' => false,
+        );
+    }
+
+    $logs[] = array('type' => 'info', 'message' => 'Sending test message to API...');
+
+    // Build cURL request
+    $request_headers = array('Content-Type: application/json');
+    if (!empty($config['apiKey'])) {
+        $request_headers[] = 'Authorization: Bearer ' . $config['apiKey'];
+    }
+
+    set_time_limit(30);
+
+    $ch = curl_init();
+    curl_setopt_array($ch, array(
+        CURLOPT_URL            => $config['apiEndpoint'],
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_POST           => true,
+        CURLOPT_POSTFIELDS     => wp_json_encode($body),
+        CURLOPT_HTTPHEADER     => $request_headers,
+        CURLOPT_CONNECTTIMEOUT => 10,
+        CURLOPT_TIMEOUT        => 30,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
+    ));
+
+    $response_body = curl_exec($ch);
+    $status_code   = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $curl_errno    = curl_errno($ch);
+    $curl_error    = curl_error($ch);
+    $total_time    = round(curl_getinfo($ch, CURLINFO_TOTAL_TIME) * 1000);
+    curl_close($ch);
+
+    if (false === $response_body) {
+        $logs[] = array('type' => 'error', 'message' => 'Connection failed! cURL error ' . $curl_errno . ': ' . $curl_error);
+        $logs[] = array('type' => 'error', 'message' => 'Tip: Check that the endpoint URL is correct and reachable from your server.');
+        wp_send_json(array('success' => false, 'logs' => $logs, 'settings' => $settings));
+    }
+
+    $logs[] = array('type' => 'success', 'message' => 'Server responded in ' . $total_time . 'ms (HTTP ' . $status_code . ')');
+
+    // Parse response
+    $response_data = json_decode($response_body, true);
+
+    if (!$response_data) {
+        $logs[] = array('type' => 'error', 'message' => 'Invalid JSON response from API. Raw response: ' . substr($response_body, 0, 300));
+        wp_send_json(array('success' => false, 'logs' => $logs, 'settings' => $settings));
+    }
+
+    // Check for API-level errors
+    if (isset($response_data['error'])) {
+        $error_msg = is_array($response_data['error']) 
+            ? ($response_data['error']['message'] ?? json_encode($response_data['error']))
+            : $response_data['error'];
+        $logs[] = array('type' => 'error', 'message' => 'API returned an error: ' . $error_msg);
+        
+        if ($status_code === 401 || $status_code === 403) {
+            $logs[] = array('type' => 'error', 'message' => 'Tip: Your API key may be invalid or expired. Check your key in the settings above.');
+        } elseif ($status_code === 404) {
+            $logs[] = array('type' => 'error', 'message' => 'Tip: The model "' . $config['model'] . '" may not exist or the endpoint URL is wrong.');
+        } elseif ($status_code === 429) {
+            $logs[] = array('type' => 'error', 'message' => 'Tip: Rate limit exceeded. Wait a moment and try again.');
+        }
+        
+        wp_send_json(array('success' => false, 'logs' => $logs, 'settings' => $settings));
+    }
+
+    // Extract response content
+    $content = '';
+    if (isset($response_data['choices'][0]['message']['content'])) {
+        $content = $response_data['choices'][0]['message']['content'];
+    }
+
+    if (empty($content)) {
+        $logs[] = array('type' => 'warning', 'message' => 'API responded but returned empty content. Response structure may differ from expected format.');
+        $logs[] = array('type' => 'info', 'message' => 'Raw response keys: ' . implode(', ', array_keys($response_data)));
+        wp_send_json(array('success' => true, 'logs' => $logs, 'settings' => $settings));
+    }
+
+    $logs[] = array('type' => 'success', 'message' => 'AI Response: "' . trim($content) . '"');
+    $logs[] = array('type' => 'success', 'message' => '✅ Connection test PASSED! Your AI configuration is working correctly.');
+
+    // Show token usage if available
+    if (isset($response_data['usage'])) {
+        $usage = $response_data['usage'];
+        $logs[] = array('type' => 'info', 'message' => 'Token usage — Prompt: ' . ($usage['prompt_tokens'] ?? '?') . ', Completion: ' . ($usage['completion_tokens'] ?? '?') . ', Total: ' . ($usage['total_tokens'] ?? '?'));
+    }
+
+    wp_send_json(array('success' => true, 'logs' => $logs, 'settings' => $settings));
+}
 
 function snn_render_ai_settings() {
     $ai_enabled           = get_option('snn_ai_enabled', 'no');
     $ai_provider          = get_option('snn_ai_provider', 'openrouter');
-    $openai_api_key       = get_option('snn_openai_api_key', '');
-    $openai_model         = get_option('snn_openai_model', 'google/gemini-2.5-flash-lite');
     $openrouter_api_key   = get_option('snn_openrouter_api_key', '');
     $openrouter_model     = get_option('snn_openrouter_model', '');
+    $openrouter_model_provider = get_option('snn_openrouter_model_provider', '');
     $openrouter_image_model = get_option('snn_openrouter_image_model', 'google/gemini-2.5-flash-image');
+    $openrouter_image_model_provider = get_option('snn_openrouter_image_model_provider', '');
     $system_prompt        = get_option(
         'snn_system_prompt',
         'You are a helpful assistant that helps with content creation or manipulation. You work inside a wordpress visual builder. User usually changes a website content. Keep the content length as similar the existing content when you are editing or follow the users instructions accordingly. Only respond with the needed content and nothing else always!'
@@ -101,6 +306,13 @@ function snn_render_ai_settings() {
     // Multimodal configuration settings
     $image_aspect_ratio = get_option('snn_ai_image_aspect_ratio', '16:9');
     $image_size         = get_option('snn_ai_image_size', '1K');
+
+    // Generation parameters
+    $temperature        = get_option('snn_ai_temperature', '0.7');
+    $max_tokens         = get_option('snn_ai_max_tokens', '16000');
+    $top_p              = get_option('snn_ai_top_p', '1');
+    $frequency_penalty  = get_option('snn_ai_frequency_penalty', '0');
+    $presence_penalty   = get_option('snn_ai_presence_penalty', '0');
 
     $default_presets = [
         ['name' => 'Title',    'prompt' => 'Generate a catchy title.'],
@@ -128,8 +340,17 @@ function snn_render_ai_settings() {
     ?>
     <div class="wrap">
         <h1><?php esc_html_e('AI Settings', 'snn'); ?></h1>
+
+        <div class="snn-tab-nav">
+            <button type="button" class="snn-tab-btn active" data-tab="snn-tab-settings"><?php esc_html_e('AI Settings', 'snn'); ?></button>
+            <button type="button" class="snn-tab-btn" data-tab="snn-tab-presets"><?php esc_html_e('Prompt Presets', 'snn'); ?></button>
+        </div>
+
         <form method="post" action="options.php">
             <?php settings_fields('snn_ai_settings_group'); ?>
+
+            <div class="snn-tab-content active" id="snn-tab-settings">
+
             <table class="form-table">
                 <tr>
                     <th scope="row">
@@ -153,7 +374,6 @@ function snn_render_ai_settings() {
                         <select name="snn_ai_provider" id="snn_ai_provider">
                             <option value="openrouter" <?php selected($ai_provider, 'openrouter'); ?>>OpenRouter</option>
                             <option value="anthropic" <?php selected($ai_provider, 'anthropic'); ?>>Anthropic</option>
-                            <option value="openai" <?php selected($ai_provider, 'openai'); ?>>OpenAI (Will Be Deprecated and Removed Soon)</option>
                             <option value="custom" <?php selected($ai_provider, 'custom'); ?>>Custom</option>
                         </select>
                     </td>
@@ -180,67 +400,127 @@ function snn_render_ai_settings() {
                 </tr>
             </table>
 
-            <div
-                id="openai-settings"
-                style="display: <?php echo ($ai_provider === 'openai' && $ai_enabled === 'yes') ? 'block' : 'none'; ?>;"
-            >
-                <h2><?php esc_html_e('OpenAI API Settings', 'snn'); ?></h2>
-                <table class="form-table">
-                    <tr>
-                        <th scope="row">
-                            <label for="snn_openai_api_key"><?php esc_html_e('OpenAI API Key', 'snn'); ?></label>
-                        </th>
-                        <td>
-                            <input
-                                type="password"
-                                name="snn_openai_api_key"
-                                id="snn_openai_api_key"
-                                value="<?php echo esc_attr($openai_api_key); ?>"
-                                class="regular-text"
-                                autocomplete="new-password"
-                            />
-                            <p class="description">
-                                <?php
-                                printf(
-                                    wp_kses_post(
-                                        __('For more information, visit the <a href="%s" target="_blank" rel="noopener noreferrer">OpenAI API Keys page</a>.', 'snn')
-                                    ),
-                                    'https://platform.openai.com/account/api-keys'
-                                );
-                                ?>
-                            </p>
-                        </td>
-                    </tr>
-                    <tr>
-                        <th scope="row">
-                            <label for="snn_openai_model"><?php esc_html_e('OpenAI Model', 'snn'); ?></label>
-                        </th>
-                        <td>
-                            <input
-                                type="text"
-                                name="snn_openai_model"
-                                id="snn_openai_model"
-                                class="regular-text"
-                                value="<?php echo esc_attr($openai_model); ?>"
-                                placeholder="<?php esc_attr_e('Search for model...', 'snn'); ?>"
-                                list="openai-models"
-                                autocomplete="off"
-                            >
-                            <datalist id="openai-models">
-                                <option value=""><?php esc_html_e('Loading models...', 'snn'); ?></option>
-                            </datalist>
-                            <p class="description">
-                                <?php esc_html_e('Select the OpenAI model to use. Start typing to search.', 'snn'); ?><br>
-                                <a href="https://platform.openai.com/docs/models" target="_blank"><?php esc_html_e('Model Info & Pricing', 'snn'); ?></a>
-                            </p>
-                            <div id="openai-selected-model-features" class="selected-model-features" style="margin-top: 10px; padding: 10px; border: 1px solid #ccc; background-color: #f9f9f9; display: none;">
-                                <strong><?php esc_html_e('Selected Model Features:', 'snn'); ?></strong>
-                                <ul style="list-style-type: disc; margin-left: 20px;"></ul>
-                            </div>
-                        </td>
-                    </tr>
-                </table>
-            </div>
+            <details id="snn-advanced-settings" style="margin-top: 20px;">
+                <summary style="cursor: pointer; font-size: 16px; font-weight: 600; padding: 8px 0; color: #1d2327;">
+                    <?php esc_html_e('⚙️ Advanced Generation Settings', 'snn'); ?>
+                    <span style="font-weight: 400; font-size: 13px; color: #646970; margin-left: 8px;">
+                        <?php esc_html_e('— fine-tune how the AI responds (click to expand)', 'snn'); ?>
+                    </span>
+                </summary>
+                <p class="description" style="margin: 10px 0;">
+                    <?php esc_html_e('These settings apply to all AI providers (OpenRouter and Custom). Most users don\'t need to change these — the defaults work well for general content editing.', 'snn'); ?>
+                </p>
+            <table class="form-table">
+                <tr>
+                    <th scope="row">
+                        <label for="snn_ai_temperature"><?php esc_html_e('Temperature', 'snn'); ?></label>
+                    </th>
+                    <td>
+                        <input
+                            type="range"
+                            name="snn_ai_temperature"
+                            id="snn_ai_temperature"
+                            min="0"
+                            max="2"
+                            step="0.1"
+                            value="<?php echo esc_attr($temperature); ?>"
+                            style="width: 300px; vertical-align: middle;"
+                            oninput="document.getElementById('snn_ai_temperature_value').textContent = this.value"
+                        />
+                        <span id="snn_ai_temperature_value" style="display: inline-block; min-width: 32px; font-weight: 600; margin-left: 8px;"><?php echo esc_html($temperature); ?></span>
+                        <p class="description">
+                            <?php esc_html_e('Controls randomness. 0 = deterministic/factual, 1 = creative, 2 = very random. Default: 0.7', 'snn'); ?>
+                        </p>
+                    </td>
+                </tr>
+                <tr>
+                    <th scope="row">
+                        <label for="snn_ai_max_tokens"><?php esc_html_e('Max Tokens', 'snn'); ?></label>
+                    </th>
+                    <td>
+                        <input
+                            type="number"
+                            name="snn_ai_max_tokens"
+                            id="snn_ai_max_tokens"
+                            value="<?php echo esc_attr($max_tokens); ?>"
+                            class="small-text"
+                            min="100"
+                            max="128000"
+                            step="100"
+                        />
+                        <p class="description">
+                            <?php esc_html_e('Maximum response length in tokens (≈ words). Higher = longer responses but more API cost. Default: 16000', 'snn'); ?>
+                        </p>
+                    </td>
+                </tr>
+                <tr>
+                    <th scope="row">
+                        <label for="snn_ai_top_p"><?php esc_html_e('Top P', 'snn'); ?></label>
+                    </th>
+                    <td>
+                        <input
+                            type="range"
+                            name="snn_ai_top_p"
+                            id="snn_ai_top_p"
+                            min="0"
+                            max="1"
+                            step="0.05"
+                            value="<?php echo esc_attr($top_p); ?>"
+                            style="width: 300px; vertical-align: middle;"
+                            oninput="document.getElementById('snn_ai_top_p_value').textContent = this.value"
+                        />
+                        <span id="snn_ai_top_p_value" style="display: inline-block; min-width: 32px; font-weight: 600; margin-left: 8px;"><?php echo esc_html($top_p); ?></span>
+                        <p class="description">
+                            <?php esc_html_e('Nucleus sampling: only tokens with cumulative probability up to this value are considered. 1 = all tokens (default), 0.1 = only the most likely tokens.', 'snn'); ?>
+                        </p>
+                    </td>
+                </tr>
+                <tr>
+                    <th scope="row">
+                        <label for="snn_ai_frequency_penalty"><?php esc_html_e('Frequency Penalty', 'snn'); ?></label>
+                    </th>
+                    <td>
+                        <input
+                            type="range"
+                            name="snn_ai_frequency_penalty"
+                            id="snn_ai_frequency_penalty"
+                            min="-2"
+                            max="2"
+                            step="0.1"
+                            value="<?php echo esc_attr($frequency_penalty); ?>"
+                            style="width: 300px; vertical-align: middle;"
+                            oninput="document.getElementById('snn_ai_frequency_penalty_value').textContent = this.value"
+                        />
+                        <span id="snn_ai_frequency_penalty_value" style="display: inline-block; min-width: 32px; font-weight: 600; margin-left: 8px;"><?php echo esc_html($frequency_penalty); ?></span>
+                        <p class="description">
+                            <?php esc_html_e('Reduces word repetition. Positive values penalize tokens based on how often they\'ve appeared. -2 to 2, 0 = off (default).', 'snn'); ?>
+                        </p>
+                    </td>
+                </tr>
+                <tr>
+                    <th scope="row">
+                        <label for="snn_ai_presence_penalty"><?php esc_html_e('Presence Penalty', 'snn'); ?></label>
+                    </th>
+                    <td>
+                        <input
+                            type="range"
+                            name="snn_ai_presence_penalty"
+                            id="snn_ai_presence_penalty"
+                            min="-2"
+                            max="2"
+                            step="0.1"
+                            value="<?php echo esc_attr($presence_penalty); ?>"
+                            style="width: 300px; vertical-align: middle;"
+                            oninput="document.getElementById('snn_ai_presence_penalty_value').textContent = this.value"
+                        />
+                        <span id="snn_ai_presence_penalty_value" style="display: inline-block; min-width: 32px; font-weight: 600; margin-left: 8px;"><?php echo esc_html($presence_penalty); ?></span>
+                        <p class="description">
+                            <?php esc_html_e('Encourages topic diversity. Positive values penalize tokens that have already appeared at all. -2 to 2, 0 = off (default).', 'snn'); ?>
+                        </p>
+                    </td>
+                </tr>
+            </table>
+            </details>
 
             <div
                 id="openrouter-settings"
@@ -297,6 +577,27 @@ function snn_render_ai_settings() {
                     </tr>
                     <tr>
                         <th scope="row">
+                            <label for="snn_openrouter_model_provider"><?php esc_html_e('Model Provider', 'snn'); ?></label>
+                        </th>
+                        <td>
+                            <select
+                                name="snn_openrouter_model_provider"
+                                id="snn_openrouter_model_provider"
+                                class="regular-text"
+                            >
+                                <option value=""><?php esc_html_e('Auto (Default)', 'snn'); ?></option>
+                            </select>
+                            <p class="description">
+                                <?php esc_html_e('Select a specific provider for this model. Auto lets OpenRouter choose automatically.', 'snn'); ?>
+                            </p>
+                            <div id="openrouter-provider-info" class="provider-info" style="margin-top: 10px; padding: 10px; border: 1px solid #ccc; background-color: #f9f9f9; display: none; max-width: 410px;">
+                                <strong><?php esc_html_e('Provider Details:', 'snn'); ?></strong>
+                                <ul style="list-style-type: disc; margin-left: 20px;"></ul>
+                            </div>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row">
                             <label for="snn_openrouter_image_model"><?php esc_html_e('OpenRouter Image Model', 'snn'); ?></label>
                         </th>
                         <td>
@@ -321,6 +622,27 @@ function snn_render_ai_settings() {
                             </div>
                             <div id="openrouter-image-selected-model-features" class="selected-model-features" style="margin-top: 10px; padding: 10px; border: 1px solid #ccc; background-color: #f9f9f9; display: none; max-width: 410px; height: 220px; overflow: auto;">
                                 <strong><?php esc_html_e('Selected Image Model Features:', 'snn'); ?></strong>
+                                <ul style="list-style-type: disc; margin-left: 20px;"></ul>
+                            </div>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row">
+                            <label for="snn_openrouter_image_model_provider"><?php esc_html_e('Image Model Provider', 'snn'); ?></label>
+                        </th>
+                        <td>
+                            <select
+                                name="snn_openrouter_image_model_provider"
+                                id="snn_openrouter_image_model_provider"
+                                class="regular-text"
+                            >
+                                <option value=""><?php esc_html_e('Auto (Default)', 'snn'); ?></option>
+                            </select>
+                            <p class="description">
+                                <?php esc_html_e('Select a specific provider for this image model. Auto lets OpenRouter choose automatically.', 'snn'); ?>
+                            </p>
+                            <div id="openrouter-image-provider-info" class="provider-info" style="margin-top: 10px; padding: 10px; border: 1px solid #ccc; background-color: #f9f9f9; display: none; max-width: 410px;">
+                                <strong><?php esc_html_e('Provider Details:', 'snn'); ?></strong>
                                 <ul style="list-style-type: disc; margin-left: 20px;"></ul>
                             </div>
                         </td>
@@ -393,18 +715,18 @@ function snn_render_ai_settings() {
                                 type="text"
                                 name="snn_anthropic_model"
                                 id="snn_anthropic_model"
-                                placeholder="claude-sonnet-4-20250514"
-                                value="<?php echo esc_attr(get_option('snn_anthropic_model', 'claude-sonnet-4-20250514')); ?>"
+                                placeholder="claude-sonnet-5-6"
+                                value="<?php echo esc_attr(get_option('snn_anthropic_model', 'claude-sonnet-5-6')); ?>"
                                 class="regular-text"
                                 list="anthropic-models"
                             />
                             <datalist id="anthropic-models">
-                                <option value="claude-opus-4-0-20250514">
-                                <option value="claude-sonnet-4-20250514">
-                                <option value="claude-haiku-4-20250414">
+                                <option value="claude-opus-5-6">
+                                <option value="claude-sonnet-5-6">
+                                <option value="claude-haiku-5-5">
                             </datalist>
                             <p class="description">
-                                <a href="https://docs.anthropic.com/en/docs/about-claude/models" target="_blank"><?php esc_html_e('Model Info & Pricing', 'snn'); ?></a>
+                                <a href="https://platform.claude.com/docs/en/models/overview" target="_blank"><?php esc_html_e('Model Info & Pricing', 'snn'); ?></a>
                             </p>
                         </td>
                     </tr>
@@ -442,7 +764,22 @@ function snn_render_ai_settings() {
                                 id="snn_custom_api_endpoint"
                                 value="<?php echo esc_attr(get_option('snn_custom_api_endpoint', '')); ?>"
                                 class="regular-text"
+                                placeholder="https://your-api.example.com/v1/chat/completions"
                             />
+                            <p class="description">
+                                <?php esc_html_e('Enter the full endpoint URL including the path. Must be an OpenAI-compatible', 'snn'); ?>
+                                <code>/v1/chat/completions</code> <?php esc_html_e('endpoint.', 'snn'); ?>
+                                <br>
+                                <?php esc_html_e('Example:', 'snn'); ?> <code>https://your-api.example.com/v1/chat/completions</code>
+                                <br><br>
+                                <?php esc_html_e('You can expose your local model to the internet using', 'snn'); ?>
+                                <a href="https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/" target="_blank" rel="noopener noreferrer">Cloudflare Tunnel (cloudflared)</a>.
+                                <br><?php esc_html_e('Install cloudflared and run example:', 'snn'); ?>
+                                <br>
+                                <code>cloudflared tunnel --url http://localhost:11434</code>
+                                <br>
+                                <?php esc_html_e('It gives you a public HTTPS URL — append endpoint', 'snn'); ?> <code>https://example-random-url.trycloudflare.com/v1/chat/completions</code> <?php esc_html_e('and paste it here.', 'snn'); ?>
+                            </p>
                         </td>
                     </tr>
                     <tr>
@@ -461,6 +798,65 @@ function snn_render_ai_settings() {
                     </tr>
                 </table>
             </div>
+
+            <details id="snn-test-connection-section" style="margin-top: 15px;">
+                <summary style="cursor: pointer; font-size: 16px; font-weight: 600; padding: 8px 0; color: #1d2327;">
+                    <?php esc_html_e('🔌 Test Connection', 'snn'); ?>
+                    <span style="font-weight: 400; font-size: 13px; color: #646970; margin-left: 8px;">
+                        <?php esc_html_e('— verify your API settings are working (click to expand)', 'snn'); ?>
+                    </span>
+                </summary>
+                <p style="margin: 10px 0;">
+                    <?php esc_html_e('Send a minimal test message using your current settings. Works for both OpenRouter and Custom providers. The log below shows each step in real time with colour-coded results.', 'snn'); ?>
+                </p>
+                <p class="description"><?php esc_html_e('Tip: Save your settings first if you made changes, then run the test.', 'snn'); ?></p>
+
+                <button id="snn_run_ai_test" class="button button-primary"><?php esc_html_e('Run Connection Test', 'snn'); ?></button>
+                <span id="snn_ai_test_spinner" class="spinner" style="float: none; margin: 0 10px; display: none;"></span>
+
+                <div id="snn_ai_log_wrap" style="display:none; margin-top:20px;">
+                    <div id="snn_ai_log_box" style="
+                        position: relative;
+                        background: #1e1e1e;
+                        color: #d4d4d4;
+                        font-family: 'Cascadia Code', 'Fira Code', 'Consolas', monospace;
+                        font-size: 12px;
+                        line-height: 1.7;
+                        padding: 14px 16px;
+                        border-radius: 6px;
+                        max-height: 400px;
+                        overflow-y: auto;
+                        border: 2px solid #444;
+                    ">
+                        <button id="snn_ai_copy_btn" title="Copy log" style="
+                            position: sticky;
+                            float: right;
+                            top: 0;
+                            right: 0;
+                            background: #3a3a3a;
+                            color: #ccc;
+                            border: 1px solid #555;
+                            border-radius: 4px;
+                            padding: 3px 10px;
+                            font-size: 11px;
+                            cursor: pointer;
+                            z-index: 10;
+                            margin-bottom: 8px;
+                        "><?php esc_html_e('Copy', 'snn'); ?></button>
+                        <div id="snn_ai_log_entries"></div>
+                    </div>
+
+                    <div id="snn_ai_settings_box" style="margin-top: 12px; padding: 12px 16px; border-radius: 6px; border: 2px solid #ccc; font-size: 13px;">
+                        <strong><?php esc_html_e('Settings tested:', 'snn'); ?></strong>
+                        <table id="snn_ai_settings_table" style="margin-top: 8px; border-collapse: collapse; width: auto;">
+                        </table>
+                    </div>
+                </div>
+            </details>
+
+            </div><!-- /#snn-tab-settings -->
+
+            <div class="snn-tab-content" id="snn-tab-presets">
 
             <h2><?php esc_html_e('Prompt Presets', 'snn'); ?></h2>
             <p>
@@ -525,6 +921,8 @@ function snn_render_ai_settings() {
                 </div>
             </div>
 
+            </div><!-- /#snn-tab-presets -->
+
             <style>
             #snn-ai-action-presets-table {
                 max-width: 660px;
@@ -536,15 +934,12 @@ function snn_render_ai_settings() {
                 max-width: 220px;
                 height: 46px;
             }
-            #openai-settings #snn_openai_model,
-            #openai-settings #snn_openai_api_key,
             #openrouter-settings #snn_openrouter_api_key,
             #openrouter-settings #snn_openrouter_model,
             #openrouter-settings #snn_openrouter_image_model {
                 width: 430px;
                 max-width: 430px;
             }
-            #openai-settings #snn_openai_api_key,
             #openrouter-settings #snn_openrouter_api_key {
                 margin-bottom: 10px;
             }
@@ -573,6 +968,42 @@ function snn_render_ai_settings() {
                 font-size: 12px;
                 font-weight: 500;
             }
+            /* Tab navigation styles */
+            .snn-tab-nav {
+                margin-bottom: 20px;
+                border-bottom: 2px solid #dcdcde;
+            }
+            .snn-tab-btn {
+                padding: 10px 20px;
+                border: 2px solid #dcdcde;
+                border-bottom: none;
+                background: #fff;
+                color: #50575e;
+                font-size: 14px;
+                font-weight: 500;
+                cursor: pointer;
+                border-radius: 4px 4px 0 0;
+                margin-right: 4px;
+                position: relative;
+                top: 2px;
+                transition: background 0.15s, color 0.15s;
+            }
+            .snn-tab-btn.active {
+                background: #f0f0f1;
+                color: #2271b1;
+                font-weight: 600;
+                border-bottom-color: #f0f0f1;
+            }
+            .snn-tab-btn:hover:not(.active) {
+                background: #f0f0f1;
+                color: #2271b1;
+            }
+            .snn-tab-content {
+                display: none;
+            }
+            .snn-tab-content.active {
+                display: block;
+            }
             </style>
 
             <?php submit_button(__('Save AI Settings', 'snn')); ?>
@@ -582,16 +1013,11 @@ function snn_render_ai_settings() {
         document.addEventListener('DOMContentLoaded', function() {
             const enableCheckbox = document.getElementById('snn_ai_enabled');
             const providerSelect = document.getElementById('snn_ai_provider');
-            const openaiSettingsDiv = document.getElementById('openai-settings');
             const openrouterSettingsDiv = document.getElementById('openrouter-settings');
             const anthropicSettingsDiv = document.getElementById('anthropic-settings');
             const customSettingsDiv = document.getElementById('custom-settings');
 
             // Model feature display elements
-            const openaiModelInput = document.getElementById('snn_openai_model');
-            const openaiFeaturesDiv = document.getElementById('openai-selected-model-features');
-            const openaiFeaturesList = openaiFeaturesDiv ? openaiFeaturesDiv.querySelector('ul') : null;
-
             const openrouterModelInput = document.getElementById('snn_openrouter_model');
             const openrouterFeaturesDiv = document.getElementById('openrouter-selected-model-features');
             const openrouterFeaturesList = openrouterFeaturesDiv ? openrouterFeaturesDiv.querySelector('ul') : null;
@@ -604,29 +1030,23 @@ function snn_render_ai_settings() {
             const openrouterImageCapabilitiesDiv = document.getElementById('openrouter-image-model-capabilities');
             const openrouterImageCapabilitiesContainer = openrouterImageCapabilitiesDiv ? openrouterImageCapabilitiesDiv.querySelector('.capabilities-tags') : null;
 
-            let allOpenAiModels = [];
             let allOpenRouterModels = [];
             let allOpenRouterImageModels = [];
 
             function toggleSettingsVisibility() {
                 const isEnabled = enableCheckbox.checked;
-                openaiSettingsDiv.style.display = 'none';
                 openrouterSettingsDiv.style.display = 'none';
                 anthropicSettingsDiv.style.display = 'none';
                 customSettingsDiv.style.display = 'none';
 
                 // Hide feature divs when provider changes or AI is disabled
-                if (openaiFeaturesDiv) openaiFeaturesDiv.style.display = 'none';
                 if (openrouterFeaturesDiv) openrouterFeaturesDiv.style.display = 'none';
                 if (openrouterCapabilitiesDiv) openrouterCapabilitiesDiv.style.display = 'none';
                 if (openrouterImageFeaturesDiv) openrouterImageFeaturesDiv.style.display = 'none';
                 if (openrouterImageCapabilitiesDiv) openrouterImageCapabilitiesDiv.style.display = 'none';
 
                 if (isEnabled) {
-                    if (providerSelect.value === 'openai') {
-                        openaiSettingsDiv.style.display = 'block';
-                        fetchOpenAiModels();
-                    } else if (providerSelect.value === 'openrouter') {
+                    if (providerSelect.value === 'openrouter') {
                         openrouterSettingsDiv.style.display = 'block';
                         fetchOpenRouterModels();
                         fetchOpenRouterImageModels();
@@ -721,18 +1141,6 @@ function snn_render_ai_settings() {
                         }
                         featuresListElement.appendChild(li);
                     }
-                }
-            }
-
-            function displayOpenAiModelFeatures(modelId) {
-                if (!openaiFeaturesList) return;
-                openaiFeaturesDiv.style.display = 'none';
-
-                const selectedModel = allOpenAiModels.find(model => model.id === modelId);
-
-                if (selectedModel) {
-                    openaiFeaturesDiv.style.display = 'block';
-                    displayFeatures(openaiFeaturesList, selectedModel);
                 }
             }
 
@@ -932,65 +1340,181 @@ function snn_render_ai_settings() {
                 });
             }
 
-            function fetchOpenAiModels() {
-                const dataListEl = document.getElementById('openai-models');
-                if (!dataListEl) return;
-                const openAiApiKeyEl = document.getElementById('snn_openai_api_key');
-                const openAiApiKey = openAiApiKeyEl ? openAiApiKeyEl.value.trim() : '';
-                if (!openAiApiKey) {
-                    dataListEl.innerHTML = '<option value=""><?php esc_html_e('OpenAI key missing. Please add your key first.', 'snn'); ?></option>';
+            // Function to fetch available providers for a specific model
+            function fetchModelProviders(modelId, isImageModel = false) {
+                const providerSelectId = isImageModel ? 'snn_openrouter_image_model_provider' : 'snn_openrouter_model_provider';
+                const providerInfoId = isImageModel ? 'openrouter-image-provider-info' : 'openrouter-provider-info';
+                const savedProviderOption = isImageModel ? '<?php echo esc_js($openrouter_image_model_provider); ?>' : '<?php echo esc_js($openrouter_model_provider); ?>';
+                
+                const providerSelect = document.getElementById(providerSelectId);
+                const providerInfo = document.getElementById(providerInfoId);
+                
+                if (!providerSelect || !modelId) return;
+                
+                // Reset provider dropdown
+                providerSelect.innerHTML = '<option value=""><?php esc_html_e('Loading providers...', 'snn'); ?></option>';
+                providerSelect.disabled = true;
+                if (providerInfo) providerInfo.style.display = 'none';
+                
+                const openrouterKeyEl = document.getElementById('snn_openrouter_api_key');
+                const openrouterKey = openrouterKeyEl ? openrouterKeyEl.value.trim() : '';
+                
+                if (!openrouterKey) {
+                    providerSelect.innerHTML = '<option value=""><?php esc_html_e('Auto (Default)', 'snn'); ?></option>';
+                    providerSelect.disabled = false;
                     return;
                 }
-                dataListEl.innerHTML = '<option value=""><?php esc_html_e('Loading models...', 'snn'); ?></option>';
-                let slowTimeout = setTimeout(function(){
-                    dataListEl.innerHTML = '<option value=""><?php esc_html_e('Still loading models... (this is taking longer than usual)', 'snn'); ?></option>';
-                }, 3000);
-                fetch('https://api.openai.com/v1/models', {
-                    headers: { 'Authorization': 'Bearer ' + openAiApiKey }
+                
+                // Parse model ID to get author and slug
+                const modelParts = modelId.split('/');
+                if (modelParts.length !== 2) {
+                    providerSelect.innerHTML = '<option value=""><?php esc_html_e('Auto (Default)', 'snn'); ?></option>';
+                    providerSelect.disabled = false;
+                    return;
+                }
+                
+                const [author, slug] = modelParts;
+                const endpointsUrl = `https://openrouter.ai/api/v1/models/${author}/${slug}/endpoints`;
+                
+                fetch(endpointsUrl, {
+                    headers: { 'Authorization': 'Bearer ' + openrouterKey }
                 })
                 .then(response => {
                     if (!response.ok) {
-                        throw new Error('OpenAI models API error: ' + response.statusText);
+                        throw new Error('Endpoints API error: ' + response.statusText);
                     }
                     return response.json();
                 })
                 .then(data => {
-                    if (data && data.data) {
-                        const forbiddenKeywords = [
-                            "babbage", "tts", "whisper", "moderation", "embedding", "transcribe", "dall", "audio"
-                        ];
-                        let filteredModels = data.data.filter(m => {
-                            const modelId = m.id.toLowerCase();
-                            return forbiddenKeywords.every(keyword => !modelId.includes(keyword));
-                        });
-                        let miniModels = filteredModels.filter(m => m.id.toLowerCase().includes('mini'));
-                        let otherModels = filteredModels.filter(m => !m.id.toLowerCase().includes('mini'));
-                        miniModels.sort((a, b) => a.id.localeCompare(b.id));
-                        otherModels.sort((a, b) => a.id.localeCompare(b.id));
-                        allOpenAiModels = miniModels.concat(otherModels); // Store all models
-                        dataListEl.innerHTML = '';
-                        allOpenAiModels.forEach(model => {
-                            if (model.id) {
-                                const option = document.createElement('option');
-                                option.value = model.id;
-                                const ownedBy = model.owned_by ? ` (by ${model.owned_by})` : '';
-                                option.text = `${model.id}${ownedBy}`;
-                                dataListEl.appendChild(option);
+                    if (data && data.data && data.data.endpoints && data.data.endpoints.length > 0) {
+                        const endpoints = data.data.endpoints;
+                        
+                        // Populate dropdown
+                        providerSelect.innerHTML = '<option value=""><?php esc_html_e('Auto (Default)', 'snn'); ?></option>';
+                        
+                        endpoints.forEach(endpoint => {
+                            const option = document.createElement('option');
+                            option.value = endpoint.provider_name || '';
+                            
+                            let label = endpoint.provider_name || 'Unknown';
+                            
+                            // Add pricing info if available
+                            if (endpoint.pricing && endpoint.pricing.prompt && endpoint.pricing.completion) {
+                                const promptCost = (parseFloat(endpoint.pricing.prompt) * 1000000).toFixed(6);
+                                const completionCost = (parseFloat(endpoint.pricing.completion) * 1000000).toFixed(6);
+                                label += ` | Prompt: $${promptCost}/M, Comp: $${completionCost}/M`;
                             }
+                            
+                            // Add latency info if available
+                            if (endpoint.latency_last_30m && endpoint.latency_last_30m.p50) {
+                                const latencyMs = (endpoint.latency_last_30m.p50 * 1000).toFixed(0);
+                                label += ` | Latency: ${latencyMs}ms`;
+                            }
+                            
+                            // Add throughput P50 info if available
+                            if (endpoint.throughput_last_30m && endpoint.throughput_last_30m.p50) {
+                                label += ` | Speed: ${endpoint.throughput_last_30m.p50} tok/s`;
+                            }
+                            
+                            option.text = label;
+                            option.dataset.endpoint = JSON.stringify(endpoint);
+                            providerSelect.appendChild(option);
                         });
-                        // Display features for the currently selected model if any
-                        displayOpenAiModelFeatures(openaiModelInput.value);
+                        
+                        // Restore saved selection if available
+                        if (savedProviderOption) {
+                            providerSelect.value = savedProviderOption;
+                        }
+                        
+                        providerSelect.disabled = false;
+                        
+                        // Store endpoints data for later use
+                        providerSelect.dataset.endpoints = JSON.stringify(endpoints);
+                        
                     } else {
-                        dataListEl.innerHTML = '<option value=""><?php esc_html_e('No models found.', 'snn'); ?></option>';
+                        providerSelect.innerHTML = '<option value=""><?php esc_html_e('Auto (Default)', 'snn'); ?></option>';
+                        providerSelect.disabled = false;
                     }
                 })
                 .catch(error => {
-                    console.error('Error fetching OpenAI models:', error);
-                    dataListEl.innerHTML = '<option value=""><?php esc_html_e('Error loading models.', 'snn'); ?></option>';
-                })
-                .finally(() => {
-                    clearTimeout(slowTimeout);
+                    console.error('Error fetching providers:', error);
+                    providerSelect.innerHTML = '<option value=""><?php esc_html_e('Auto (Default)', 'snn'); ?></option>';
+                    providerSelect.disabled = false;
                 });
+            }
+
+            // Function to display provider details when selected
+            function displayProviderInfo(providerName, isImageModel = false) {
+                const providerSelectId = isImageModel ? 'snn_openrouter_image_model_provider' : 'snn_openrouter_model_provider';
+                const providerInfoId = isImageModel ? 'openrouter-image-provider-info' : 'openrouter-provider-info';
+                
+                const providerSelect = document.getElementById(providerSelectId);
+                const providerInfo = document.getElementById(providerInfoId);
+                
+                if (!providerSelect || !providerInfo) return;
+                
+                providerInfo.style.display = 'none';
+                
+                if (!providerName) return;
+                
+                const endpoints = providerSelect.dataset.endpoints ? JSON.parse(providerSelect.dataset.endpoints) : [];
+                const selectedEndpoint = endpoints.find(ep => ep.provider_name === providerName);
+                
+                if (!selectedEndpoint) return;
+                
+                const infoList = providerInfo.querySelector('ul');
+                if (!infoList) return;
+                
+                infoList.innerHTML = '';
+                
+                // Provider name
+                infoList.innerHTML += `<li><strong><?php esc_html_e('Provider:', 'snn'); ?></strong> ${selectedEndpoint.provider_name || 'N/A'}</li>`;
+                
+                // Pricing
+                if (selectedEndpoint.pricing) {
+                    const promptCost = selectedEndpoint.pricing.prompt ? `$${(parseFloat(selectedEndpoint.pricing.prompt) * 1000000).toFixed(6)}/M` : 'N/A';
+                    const completionCost = selectedEndpoint.pricing.completion ? `$${(parseFloat(selectedEndpoint.pricing.completion) * 1000000).toFixed(6)}/M` : 'N/A';
+                    infoList.innerHTML += `<li><strong><?php esc_html_e('Prompt Cost:', 'snn'); ?></strong> ${promptCost}</li>`;
+                    infoList.innerHTML += `<li><strong><?php esc_html_e('Completion Cost:', 'snn'); ?></strong> ${completionCost}</li>`;
+                }
+                
+                // Latency
+                if (selectedEndpoint.latency_last_30m) {
+                    if (selectedEndpoint.latency_last_30m.p50) {
+                        infoList.innerHTML += `<li><strong><?php esc_html_e('Latency (P50):', 'snn'); ?></strong> ${(selectedEndpoint.latency_last_30m.p50 * 1000).toFixed(0)}ms</li>`;
+                    }
+                    if (selectedEndpoint.latency_last_30m.p90) {
+                        infoList.innerHTML += `<li><strong><?php esc_html_e('Latency (P90):', 'snn'); ?></strong> ${(selectedEndpoint.latency_last_30m.p90 * 1000).toFixed(0)}ms</li>`;
+                    }
+                    if (selectedEndpoint.latency_last_30m.p99) {
+                        infoList.innerHTML += `<li><strong><?php esc_html_e('Latency (P99):', 'snn'); ?></strong> ${(selectedEndpoint.latency_last_30m.p99 * 1000).toFixed(0)}ms</li>`;
+                    }
+                }
+                
+                // Throughput (tokens/second)
+                if (selectedEndpoint.throughput_last_30m) {
+                    if (selectedEndpoint.throughput_last_30m.p50) {
+                        infoList.innerHTML += `<li><strong><?php esc_html_e('Throughput (P50):', 'snn'); ?></strong> ${selectedEndpoint.throughput_last_30m.p50} tok/s</li>`;
+                    }
+                    if (selectedEndpoint.throughput_last_30m.p90) {
+                        infoList.innerHTML += `<li><strong><?php esc_html_e('Throughput (P90):', 'snn'); ?></strong> ${selectedEndpoint.throughput_last_30m.p90} tok/s</li>`;
+                    }
+                    if (selectedEndpoint.throughput_last_30m.p99) {
+                        infoList.innerHTML += `<li><strong><?php esc_html_e('Throughput (P99):', 'snn'); ?></strong> ${selectedEndpoint.throughput_last_30m.p99} tok/s</li>`;
+                    }
+                }
+                
+                // Quantization
+                if (selectedEndpoint.quantization) {
+                    infoList.innerHTML += `<li><strong><?php esc_html_e('Quantization:', 'snn'); ?></strong> ${selectedEndpoint.quantization}</li>`;
+                }
+                
+                // Supported parameters
+                if (selectedEndpoint.supported_parameters && selectedEndpoint.supported_parameters.length > 0) {
+                    infoList.innerHTML += `<li><strong><?php esc_html_e('Supported Parameters:', 'snn'); ?></strong> ${selectedEndpoint.supported_parameters.join(', ')}</li>`;
+                }
+                
+                providerInfo.style.display = 'block';
             }
 
             if (enableCheckbox && providerSelect) {
@@ -1000,20 +1524,50 @@ function snn_render_ai_settings() {
             }
 
             // Add event listeners for model input changes to update features
-            if (openaiModelInput) {
-                openaiModelInput.addEventListener('input', (e) => {
-                    displayOpenAiModelFeatures(e.target.value);
-                });
-            }
             if (openrouterModelInput) {
                 openrouterModelInput.addEventListener('input', (e) => {
                     displayOpenRouterModelFeatures(e.target.value);
+                });
+                // Fetch providers only when user selects/confirms a model (on blur or change)
+                openrouterModelInput.addEventListener('change', (e) => {
+                    if (e.target.value && e.target.value.includes('/')) {
+                        fetchModelProviders(e.target.value, false);
+                    }
                 });
             }
             if (openrouterImageModelInput) {
                 openrouterImageModelInput.addEventListener('input', (e) => {
                     displayOpenRouterImageModelFeatures(e.target.value);
                 });
+                // Fetch providers only when user selects/confirms a model (on blur or change)
+                openrouterImageModelInput.addEventListener('change', (e) => {
+                    if (e.target.value && e.target.value.includes('/')) {
+                        fetchModelProviders(e.target.value, true);
+                    }
+                });
+            }
+
+            // Add event listeners for provider selection changes
+            const providerSelectEl = document.getElementById('snn_openrouter_model_provider');
+            if (providerSelectEl) {
+                providerSelectEl.addEventListener('change', (e) => {
+                    displayProviderInfo(e.target.value, false);
+                });
+            }
+            
+            const imageProviderSelectEl = document.getElementById('snn_openrouter_image_model_provider');
+            if (imageProviderSelectEl) {
+                imageProviderSelectEl.addEventListener('change', (e) => {
+                    displayProviderInfo(e.target.value, true);
+                });
+            }
+
+            // Fetch providers for currently selected models on page load
+            if (openrouterModelInput && openrouterModelInput.value) {
+                fetchModelProviders(openrouterModelInput.value, false);
+            }
+            if (openrouterImageModelInput && openrouterImageModelInput.value) {
+                fetchModelProviders(openrouterImageModelInput.value, true);
             }
 
 
@@ -1215,6 +1769,179 @@ function snn_render_ai_settings() {
                     }
                 });
             }
+
+            // ================================================================
+            // Test Connection — Logging system (similar to SMTP test)
+            // ================================================================
+            const testBtn = document.getElementById('snn_run_ai_test');
+            const testSpinner = document.getElementById('snn_ai_test_spinner');
+            const logWrap = document.getElementById('snn_ai_log_wrap');
+            const logEntries = document.getElementById('snn_ai_log_entries');
+            const logBox = document.getElementById('snn_ai_log_box');
+            const settingsBox = document.getElementById('snn_ai_settings_box');
+            const settingsTable = document.getElementById('snn_ai_settings_table');
+            const copyBtn = document.getElementById('snn_ai_copy_btn');
+
+            let testLogData = [];
+
+            function escHtml(str) {
+                return String(str)
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;');
+            }
+
+            function colorForType(type) {
+                switch (type) {
+                    case 'success': return '#4ec94e';
+                    case 'error':   return '#f47878';
+                    case 'warning': return '#f5c842';
+                    default:        return '#8bbcf5';
+                }
+            }
+
+            function prefixForType(type) {
+                switch (type) {
+                    case 'success': return '[OK]    ';
+                    case 'error':   return '[ERROR] ';
+                    case 'warning': return '[WARN]  ';
+                    default:        return '[INFO]  ';
+                }
+            }
+
+            function renderTestLog(logs) {
+                testLogData = logs;
+                let html = '';
+                logs.forEach(function(entry) {
+                    const color  = colorForType(entry.type);
+                    const prefix = prefixForType(entry.type);
+                    html += '<div style="color:' + color + '; white-space: pre-wrap; word-break: break-all;">'
+                          + escHtml(prefix + entry.message)
+                          + '</div>';
+                });
+                logEntries.innerHTML = html;
+                if (logBox) logBox.scrollTop = logBox.scrollHeight;
+            }
+
+            function renderTestSettings(settings, success) {
+                const borderColor = success ? '#4ec94e' : '#f47878';
+                const bgColor     = success ? '#f0fff0' : '#fff0f0';
+                settingsBox.style.borderColor = borderColor;
+                settingsBox.style.background = bgColor;
+                let rows = '';
+                for (const key in settings) {
+                    if (settings.hasOwnProperty(key)) {
+                        rows += '<tr>'
+                              + '<td style="padding: 2px 12px 2px 0; color: #555; font-weight: 600;">' + escHtml(key) + '</td>'
+                              + '<td style="padding: 2px 0;">' + escHtml(settings[key]) + '</td>'
+                              + '</tr>';
+                    }
+                }
+                settingsTable.innerHTML = rows;
+            }
+
+            function addTestLog(type, message) {
+                const entry = {type: type, message: message};
+                testLogData.push(entry);
+                const color  = colorForType(type);
+                const prefix = prefixForType(type);
+                const div = document.createElement('div');
+                div.style.cssText = 'color:' + color + '; white-space: pre-wrap; word-break: break-all;';
+                div.textContent = prefix + message;
+                logEntries.appendChild(div);
+                if (logBox) logBox.scrollTop = logBox.scrollHeight;
+            }
+
+            if (testBtn) {
+                testBtn.addEventListener('click', function() {
+                    testBtn.disabled = true;
+                    testSpinner.style.display = 'inline-block';
+                    testLogData = [];
+                    logEntries.innerHTML = '';
+                    logWrap.style.display = 'block';
+                    addTestLog('info', 'Initiating connection test...');
+                    addTestLog('info', 'Using current saved settings (save first if you made changes).');
+
+                    fetch(ajaxurl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                        body: new URLSearchParams({
+                            action: 'snn_ai_test_connection',
+                            nonce: '<?php echo wp_create_nonce('snn_ai_test_connection_nonce'); ?>'
+                        })
+                    })
+                    .then(function(response) {
+                        if (!response.ok) {
+                            throw new Error('HTTP ' + response.status + ' ' + response.statusText);
+                        }
+                        return response.json();
+                    })
+                    .then(function(data) {
+                        renderTestLog(data.logs);
+                        if (data.settings && Object.keys(data.settings).length > 0) {
+                            renderTestSettings(data.settings, data.success);
+                        }
+                    })
+                    .catch(function(error) {
+                        addTestLog('error', 'Request failed: ' + error.message);
+                        addTestLog('error', 'Tip: Check your WordPress admin-ajax.php is reachable and the server is running.');
+                        settingsBox.style.borderColor = '#f47878';
+                        settingsBox.style.background = '#fff0f0';
+                    })
+                    .finally(function() {
+                        testBtn.disabled = false;
+                        testSpinner.style.display = 'none';
+                        if (logBox) logBox.scrollTop = logBox.scrollHeight;
+                    });
+                });
+            }
+
+            if (copyBtn) {
+                copyBtn.addEventListener('click', function() {
+                    const text = testLogData.map(function(e) {
+                        return prefixForType(e.type) + e.message;
+                    }).join('\n');
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                        navigator.clipboard.writeText(text).then(function() {
+                            copyBtn.textContent = '<?php echo esc_js(__('Copied!', 'snn')); ?>';
+                            setTimeout(function() { copyBtn.textContent = '<?php echo esc_js(__('Copy', 'snn')); ?>'; }, 2000);
+                        });
+                    } else {
+                        const ta = document.createElement('textarea');
+                        ta.value = text;
+                        ta.style.cssText = 'position:fixed;opacity:0;';
+                        document.body.appendChild(ta);
+                        ta.select();
+                        document.execCommand('copy');
+                        document.body.removeChild(ta);
+                        copyBtn.textContent = '<?php echo esc_js(__('Copied!', 'snn')); ?>';
+                        setTimeout(function() { copyBtn.textContent = '<?php echo esc_js(__('Copy', 'snn')); ?>'; }, 2000);
+                    }
+                });
+            }
+
+            // ================================================================
+            // Tab Switching
+            // ================================================================
+            const tabBtns = document.querySelectorAll('.snn-tab-btn');
+            const tabContents = document.querySelectorAll('.snn-tab-content');
+
+            tabBtns.forEach(function(btn) {
+                btn.addEventListener('click', function() {
+                    const targetTab = this.getAttribute('data-tab');
+
+                    // Deactivate all buttons and contents
+                    tabBtns.forEach(function(b) { b.classList.remove('active'); });
+                    tabContents.forEach(function(c) { c.classList.remove('active'); });
+
+                    // Activate clicked button and corresponding content
+                    this.classList.add('active');
+                    const targetContent = document.getElementById(targetTab);
+                    if (targetContent) {
+                        targetContent.classList.add('active');
+                    }
+                });
+            });
         });
         </script>
     </div>

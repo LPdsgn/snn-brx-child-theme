@@ -6,42 +6,30 @@ This document describes the customizations made to the SNN Bricks child theme AI
 
 ## 1. Anthropic Provider Support
 
-Native Anthropic (Claude) API support has been added as a first-class provider option alongside OpenRouter, OpenAI, and Custom.
+Anthropic (Claude) is a provider option alongside OpenRouter and Custom. Since the 0.301 upstream merge every AI call goes through the server-side proxy (`includes/ai/ai-proxy.php`), so the support lives in three files only and the browser code is untouched upstream code.
 
 ### Files Modified
 
 | File | Changes |
 |---|---|
-| `includes/ai/ai-settings.php` | Added "Anthropic" option to provider dropdown, registered `snn_anthropic_api_key` and `snn_anthropic_model` settings, added Anthropic settings panel (API key + model with datalist), updated JS toggle logic |
-| `includes/ai/ai-api.php` | Added `anthropic` case (endpoint: `https://api.anthropic.com/v1/messages`, default model: `claude-sonnet-4-20250514`), added `provider` key to the returned config array |
-| `includes/ai/ai-overlay.php` | Added `provider` to JS config, added `snnBuildAIRequest()` and `snnParseAIResponse()` helpers, updated both fetch calls (single + bulk) |
-| `includes/ai/ai-block-editor.php` | Added `provider` to localized config, added same helpers, updated text generation fetch call |
-| `includes/ai/ai-seo-generation.php` | Added `provider` to config, rewrote `callAI()` with Anthropic branch |
-| `includes/ai/ai-agent-and-chat.php` | Updated `callAI()` with Anthropic branch for headers, body, and response parsing |
-| `includes/ai/ai-agent-and-chat-bricks.php` | Same treatment for its `callAI()` function |
+| `includes/ai/ai-settings.php` | "Anthropic" option in the provider dropdown, `snn_anthropic_api_key` and `snn_anthropic_model` settings, Anthropic panel (API key + model with datalist), JS toggle |
+| `includes/ai/ai-api.php` | `anthropic` case: endpoint `https://api.anthropic.com/v1/chat/completions`, default model `claude-sonnet-5-6` |
+| `includes/ai/ai-proxy.php` | For the `anthropic` provider, removes the request fields the endpoint rejects |
 
-### Anthropic API Differences Handled
+### How it works
 
-The Anthropic Messages API differs from the OpenAI-compatible format used by the other providers:
+The endpoint is Anthropic's OpenAI-compatible layer: it takes the same request body and `Authorization: Bearer` header as the other providers and answers in the same shape (`choices[0].message.content`). The proxy removes `temperature`, `top_p`, `provider`, `reasoning`, and any `response_format` that is not a strict `json_schema`, because current Claude models answer 400 to them.
 
-| Aspect | OpenAI / OpenRouter / Custom | Anthropic |
-|---|---|---|
-| Auth header | `Authorization: Bearer <key>` | `x-api-key: <key>` |
-| Extra headers | — | `anthropic-version: 2023-06-01`, `anthropic-dangerous-direct-browser-access: true` |
-| System prompt | `{ role: "system", content: "..." }` message | Top-level `system` field in request body |
-| `max_tokens` | Optional | Required |
-| Response body | `data.choices[0].message.content` | `data.content[0].text` |
+Consequences:
 
-### Settings UI
-
-When "Anthropic" is selected as the API Provider in **AI Settings**, the panel shows:
-
-- **Anthropic API Key** — password field, with link to `console.anthropic.com`
-- **Anthropic Model** — text field with datalist suggesting `claude-opus-4-0-20250514`, `claude-sonnet-4-20250514`, `claude-haiku-4-20250414`, with link to Anthropic model docs
+- JSON replies (SEO generation) are requested by the prompt only, not enforced by the API.
+- Temperature settings in AI Settings have no effect with this provider.
+- No prompt caching and no visible thinking. If those become necessary, replace the field stripping with a native `/v1/messages` translation in the proxy.
+- Anthropic describes this layer as meant for testing and comparison rather than as a long-term production path. It is documented as stable: https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk
 
 ### Note on Image Generation
 
-The image generation feature in the Block Editor uses OpenRouter-specific request formats (`modalities`, `image_config`). This is not supported by the Anthropic API and remains unchanged — image generation will not work when Anthropic is the selected provider.
+Image generation uses OpenRouter-specific request formats and does not work when Anthropic is the selected provider.
 
 ---
 
@@ -67,7 +55,7 @@ The full prompt text is in `WEBSITE/ai-system-prompt.md` (first section).
 - **WordPress option:** `snn_ai_agent_system_prompt`
 - **Used by:**
   - `ai-agent-and-chat.php` — AI chat overlay in wp-admin
-  - `ai-agent-and-chat-bricks.php` — AI chat overlay inside Bricks Builder
+  - `bricks/ai-agent-and-chat-bricks.php` — AI chat overlay inside Bricks Builder
 - **Purpose:** Instructs the AI as an operational WordPress agent that can execute abilities (create posts, analyze SEO, manage taxonomies, edit block content, etc.)
 - **Important:** At line 1087 of `ai-agent-and-chat.php`, this prompt **overrides** the `systemPrompt` from the global config: `$ai_config['systemPrompt'] = $this->get_system_prompt();`
 - **Note:** The code automatically appends ~3,000 tokens of operational instructions after this base prompt (page context, abilities list, execution rules, block generation rules). Keep the base prompt concise.

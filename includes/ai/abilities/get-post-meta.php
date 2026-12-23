@@ -10,8 +10,8 @@ function snn_register_get_post_meta_ability() {
     wp_register_ability(
         'snn/get-post-meta',
         array(
-            'label'       => __( 'Get Post Meta', 'wp-abilities' ),
-            'description' => __( 'Retrieves custom fields and metadata for a specific post by ID. Can fetch a specific meta key value or all metadata at once. Automatically filters out WordPress internal/protected fields (those starting with underscore) when retrieving all meta. Returns clean key-value pairs of post metadata. Use this to access custom field values, ACF fields, post metadata added by plugins, custom post settings, or any data stored in the postmeta table. Essential for reading custom data attached to posts.', 'wp-abilities' ),
+            'label'       => __( 'Get Post Meta', 'snn' ),
+            'description' => __( 'Retrieves custom fields and metadata for a specific post by ID. Can fetch a specific meta key value or all metadata at once. Automatically filters out WordPress internal/protected fields (those starting with underscore) when retrieving all meta. Returns clean key-value pairs of post metadata. Use this to access custom field values, ACF fields, post metadata added by plugins, custom post settings, or any data stored in the postmeta table. Essential for reading custom data attached to posts.', 'snn' ),
             'category'    => 'content',
             'input_schema' => array(
                 'type'       => 'object',
@@ -37,8 +37,10 @@ function snn_register_get_post_meta_ability() {
             'execute_callback' => function( $input ) {
                 $post_id = absint( $input['post_id'] );
 
-                // Check if post exists
-                if ( ! get_post( $post_id ) ) {
+                // Check if post exists and is readable; internal post types (no admin UI) stay hidden
+                $post          = get_post( $post_id );
+                $post_type_obj = $post ? get_post_type_object( $post->post_type ) : null;
+                if ( ! $post_type_obj || ! $post_type_obj->show_ui || ! current_user_can( 'read_post', $post_id ) ) {
                     return new WP_Error(
                         'post_not_found',
                         sprintf( 'Post with ID %d not found.', $post_id ),
