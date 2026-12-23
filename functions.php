@@ -269,6 +269,18 @@ add_action( 'init', function () {
 	}
 }, 11 );
 
+// Site launch: from 28 December 2026 (site time) the full headers replace the landing ones,
+// with no manual switch. Landing headers stay published, full headers can stay in draft.
+// Once the site is live for good, publish 220/1020, draft 682/720 and delete this filter.
+add_filter( 'bricks/active_templates', function ( $active ) {
+	$full_headers = array( 682 => 220, 720 => 1020 ); // landing => full (English, Italian)
+	$header       = isset( $active['header'] ) ? (int) $active['header'] : 0;
+	if ( isset( $full_headers[ $header ] ) && current_time( 'timestamp' ) >= strtotime( '2026-12-28 00:00:00' ) && get_post( $full_headers[ $header ] ) ) {
+		$active['header'] = $full_headers[ $header ];
+	}
+	return $active;
+} );
+
 // Article subtitle for Bricks: {echo:pompeii_post_subtitle}. Unlike {post_excerpt}, it stays empty
 // when no excerpt was written instead of falling back to the trimmed content.
 function pompeii_post_subtitle() {
