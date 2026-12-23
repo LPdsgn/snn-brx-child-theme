@@ -129,6 +129,21 @@ function cc_get_opt( $key, $default = '' ) {
 }
 
 /**
+ * Whether Google Site Kit's own Consent Mode v2 emitter is enabled.
+ *
+ * When true, the SNN GA Consent Mode toggle becomes a no-op (and is rendered
+ * as disabled in the admin) to avoid double `gtag('consent','default',...)`
+ * snippets racing in `wp_head`.
+ */
+function cc_sitekit_consent_mode_active() {
+	$opt = get_option( 'googlesitekit_consent_mode', null );
+	if ( ! is_array( $opt ) ) {
+		return false;
+	}
+	return ! empty( $opt['enabled'] );
+}
+
+/**
  * Read services list (cc_services), falling back to SNN repeater with auto-categorization.
  */
 function cc_get_services() {
@@ -720,8 +735,19 @@ function cc_render_tab_general() {
 		<tr>
 			<th><?php esc_html_e( 'Google Analytics Consent Mode v2', 'snn' ); ?></th>
 			<td>
-				<label><input type="checkbox" name="cc_enable_ga_consent" value="1" <?php checked( 1, (int) cc_get_opt( 'cc_enable_ga_consent', 0 ) ); ?>>
-					<?php esc_html_e( 'Aggiorna automaticamente lo stato di consenso GA al cambio preferenze.', 'snn' ); ?></label>
+				<?php $cc_sitekit_active = cc_sitekit_consent_mode_active(); ?>
+				<label>
+					<input type="checkbox" name="cc_enable_ga_consent" value="1"
+						<?php checked( 1, (int) cc_get_opt( 'cc_enable_ga_consent', 0 ) ); ?>
+						<?php disabled( true, $cc_sitekit_active ); ?>>
+					<?php esc_html_e( 'Aggiorna automaticamente lo stato di consenso GA al cambio preferenze.', 'snn' ); ?>
+				</label>
+				<?php if ( $cc_sitekit_active ) : ?>
+					<p class="description" style="color:#996800;">
+						<strong><?php esc_html_e( 'Disabilitato automaticamente.', 'snn' ); ?></strong>
+						<?php esc_html_e( 'Google Site Kit ha la propria Consent Mode v2 attiva: per evitare conflitti (doppio snippet gtag default), il CMP delega a Site Kit. Disattiva Consent Mode in Site Kit per riprendere il controllo da qui.', 'snn' ); ?>
+					</p>
+				<?php endif; ?>
 			</td>
 		</tr>
 		<tr>
@@ -1666,7 +1692,9 @@ function cc_build_config() {
 		'categories' => $categories,
 
 		// Custom flags consumed by the inline init script (NOT part of CC schema).
-		'_enableGaConsent'      => 1 === (int) cc_get_opt( 'cc_enable_ga_consent', 0 ),
+		// GA Consent Mode is force-disabled when Site Kit owns the gtag default
+		// snippet, to prevent a double `gtag('consent','default',...)` race.
+		'_enableGaConsent'      => ! cc_sitekit_consent_mode_active() && 1 === (int) cc_get_opt( 'cc_enable_ga_consent', 0 ),
 		'_enableClarityConsent' => 1 === (int) cc_get_opt( 'cc_enable_clarity_consent', 0 ),
 	);
 
@@ -1998,6 +2026,23 @@ function cc_output_init_script() {
 			ns.type = "text/javascript";
 			s.parentNode.replaceChild(ns, s);
 		});
+		// Google Site Kit / generic WP tags that opt into the WP Consent API by
+		// setting [data-block-on-consent]. We treat them as analytics-tier:
+		// unblock once the user accepts the analytics category.
+		if (acceptedCategories.indexOf("analytics") !== -1) {
+			document.querySelectorAll('script[type="text/plain"][data-block-on-consent]').forEach(function(s){
+				if (s.getAttribute("data-cc-blocked") === "true") return;
+				var ns = document.createElement("script");
+				for (var i=0; i<s.attributes.length; i++){
+					var a = s.attributes[i];
+					if (a.name === "type") continue;
+					ns.setAttribute(a.name, a.value);
+				}
+				ns.type = "text/javascript";
+				if (s.textContent) ns.text = s.textContent;
+				s.parentNode.replaceChild(ns, s);
+			});
+		}
 		document.querySelectorAll('iframe[data-cc-blocked="true"]').forEach(function(f){
 			var cat = f.getAttribute("data-cc-category");
 			if (!cat || acceptedCategories.indexOf(cat) === -1) return;
@@ -2038,6 +2083,10 @@ function cc_output_init_script() {
 
 		injectServiceScripts(cats);
 		unblockScripts(cats);
+
+		try {
+			window.dispatchEvent(new CustomEvent("cc:applied", { detail: { categories: cats, analytics: analyticsAccepted, marketing: marketingAccepted } }));
+		} catch (e) {}
 	}
 
 	ccConfig.onFirstConsent = function(payload){ applyConsent(payload && payload.cookie); };
