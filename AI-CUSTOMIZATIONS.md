@@ -4,6 +4,12 @@ This document describes the customizations made to the SNN Bricks child theme AI
 
 ---
 
+## Updates
+
+This theme is a fork. The built-in updater (`includes/features/auto-update-snn-brx-github.php`) is switched off in the Pompeii block at the end of `functions.php`, because an update from the author's server would overwrite the customizations described here. Do not update the theme from wp-admin: new upstream versions come in by merging `upstream/main` into the `pompeii` branch.
+
+---
+
 ## 1. Anthropic Provider Support
 
 Anthropic (Claude) is a provider option alongside OpenRouter and Custom. Since the 0.301 upstream merge every AI call goes through the server-side proxy (`includes/ai/ai-proxy.php`), so the support lives in three files only and the browser code is untouched upstream code.
