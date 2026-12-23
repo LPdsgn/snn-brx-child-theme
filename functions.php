@@ -16,7 +16,8 @@ require_once SNN_PATH . 'includes/features/feature-toggles.php';
 add_filter( 'option_snn_disabled_features', 'pompeii_disabled_features' );
 add_filter( 'default_option_snn_disabled_features', 'pompeii_disabled_features' );
 function pompeii_disabled_features( $disabled ) {
-	$off = array( 'snn-custom-post-types', 'snn-custom-fields', 'snn-taxonomies', 'snn-cookie-settings' );
+	// SEO, 301 redirects and 404 logs are handled by Slim SEO.
+	$off = array( 'snn-custom-post-types', 'snn-custom-fields', 'snn-taxonomies', 'snn-cookie-settings', 'snn-seo-settings', 'snn-301-redirects', 'snn-404-logs' );
 	return array_values( array_unique( array_merge( is_array( $disabled ) ? $disabled : array(), $off ) ) );
 }
 
