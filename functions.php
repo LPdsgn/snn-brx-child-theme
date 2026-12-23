@@ -268,6 +268,13 @@ add_action( 'init', function () {
 	}
 }, 11 );
 
+// Article subtitle for Bricks: {echo:pompeii_post_subtitle}. Unlike {post_excerpt}, it stays empty
+// when no excerpt was written instead of falling back to the trimmed content.
+function pompeii_post_subtitle() {
+	$post = get_post();
+	return $post ? esc_html( $post->post_excerpt ) : '';
+}
+
 add_filter( 'bricks/code/echo_function_names', function () {
-	return array( 'is_front_page' );
+	return array( 'is_front_page', 'pompeii_post_subtitle' );
 } );
